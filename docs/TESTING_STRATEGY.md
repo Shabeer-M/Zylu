@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | Draft. Updated for Phase 1 review clarifications C3, C5, C6, C8 and technical review TR1–TR6 (2026-12-01). Awaiting final spec approval. |
+| Status | Draft. Updated for Phase 1 review clarifications C3, C5, C6, C8, technical review TR1–TR6, and PR #1 review findings M1/M2 (2026-12-01). |
 | Principle | Tests are reported as passing **only** after they have actually been executed. Every run used to close a milestone is recorded in `AI_DEVELOPMENT_LOG.md` with the command and summary output. |
 
 ## 1. Approach
@@ -33,16 +33,33 @@
 
 | Side | Test | Fails when |
 |---|---|---|
-| Laravel | `tests/Architecture/DomainIsFrameworkFreeTest` | Any file in `app/Domain` imports `Illuminate\`, `Laravel\`, `Carbon\`, `App\Infrastructure\`, `App\Http\` or `App\Application\` |
+| Laravel | `tests/Architecture/DomainIsFrameworkFreeTest` | Any file in `app/Domain` references `Illuminate\`, `Laravel\`, `Carbon\`, `Symfony\`, `App\Infrastructure\`, `App\Http\` or `App\Application\`, **or any of Laravel's global facade aliases** (`DB`, `Cache`, `Log`, `Date`, `Eloquent`, …, read from `Facade::defaultAliases()`). These are caught whether imported (`use DB;`) or written fully qualified (`\DB::table()`). |
 | Laravel | `tests/Architecture/ApplicationLayerTest` | `app/Application` imports `Illuminate\Database`, `Illuminate\Http`, `App\Infrastructure\` or `App\Http\`, or calls `now(` / `Carbon::now` |
 | Laravel | `tests/Architecture/ControllersAreThinTest` | A controller imports an Eloquent model or `DB` |
 | Flutter | `test/architecture/domain_purity_test.dart` | Any `lib/features/*/domain/**` or `lib/core/error/**` file imports `package:flutter/`, `package:dio/`, `package:flutter_secure_storage/` or a `data/` or `presentation/` path |
 | Flutter | `test/architecture/presentation_boundary_test.dart` | Presentation imports `data/` or `package:dio/` |
 | Flutter | `test/architecture/no_browser_token_storage_test.dart` | `pubspec.yaml` depends on `shared_preferences`, or any file under `features/auth/` references `localStorage`, `sessionStorage` or `indexedDB` (SECURITY_DESIGN §2.4) |
-| Laravel | `tests/Architecture/BusinessDateSourceTest` | Any file in `app/` other than `Infrastructure/Time/SystemClock.php` uses `now(`, `today(`, `Carbon::now`, `Carbon::today`, `date(`, `new \DateTime(` or `CURDATE`/`NOW()` in query strings. Also fails if any class other than `Application/Shared/BusinessDate` type-hints `Clock` (ADR-002 §3, §9). |
+| Laravel | `tests/Architecture/BusinessDateSourceTest` | Domain, Application or Http reads the current time. **Always flagged:** `now()`, `today()`, `date()`, `time()`, `microtime()`, `hrtime()`, `gmdate()`, `idate()`, `getdate()`, `localtime()`, `gettimeofday()`, `mktime()`, `gmmktime()`, and Carbon `now`/`today`/`tomorrow`/`yesterday`/`createFromTime`/`createFromDate`/`createMidnightDate`. **Flagged unless the first argument is an absolute date literal:** `new DateTime[Immutable]` (with or without parentheses), `strtotime()`, `date_create[_immutable]()`, Carbon `parse()`/`make()`, and Carbon `create()` with no arguments. **`createFromFormat()` is flagged** unless the format resets fields with `!` or `\|`. **SQL in strings:** `CURDATE()`, `NOW()`, `CURRENT_DATE`, `CURRENT_TIMESTAMP`, `SYSDATE()`, `UTC_DATE()`, … are flagged. The rule "only BusinessDate may type-hint Clock" arrives with those classes in M2 (ADR-002 §3, §9). |
 | Flutter | `test/architecture/no_highlight_logic_test.dart` | Employees feature code contains `difference(`, `DateTime.now()` or `inDays` outside display formatting utilities (AC-42) |
 
-These are plain file-scanning tests: cheap, readable, with no extra dependencies.
+These are plain file-scanning tests: cheap, readable, with no extra dependencies. `SourceScanner` uses PHP's tokenizer, so comments never cause false positives.
+- `SourceScannerTest` proves detection against fixtures with one annotated violation per line (`Fixtures/TimeReadViolations.php`, `ViolatingClass.php`, `FullyQualifiedAliasClass.php`).
+- It also proves the absence of false positives against legitimate code (`TimeReadAllowed.php`, `CleanClass.php`): absolute ISO dates, `@timestamp`, `createFromFormat('!Y-m-d', …)`, `Carbon::create(2020, 2, 29, …)`, methods named `now`/`date`, and prose such as "call now() later".
+
+**Limitations of static scanning:**
+- A date string held in a variable can't be classified, so `new DateTimeImmutable($input)` is allowed. It's the normal way to parse given input.
+- Indirect calls (callables, `call_user_func`, reflection, variable functions) and clock reads inside third-party code are invisible.
+- SQL is recognised only inside PHP string literals. Lowercase `now()` counts only when the string also contains SQL keywords.
+
+The guards are a safety net. The `Clock`/`BusinessDate` design (ADR-002 §3) is the primary control.
+
+**Database safety for tests (PR #1 review, finding M1):**
+- `phpunit.xml` forces `DB_CONNECTION=mysql` and `DB_DATABASE=zylu_ems_testing` through both `<env force="true">` and `<server force="true">`. `<env>` alone is not enough, because Laravel reads `$_SERVER` first.
+- `Tests\TestCase::setUpTraits()` runs `TestingDatabaseGuard` before any database trait. It refuses to run unless the connection is MySQL, the database is exactly `zylu_ems_testing`, and configuration is not cached.
+- `TestingDatabaseIsolationTest` proves this with PHPUnit subprocesses:
+  - exported `DB_DATABASE=zylu_ems` cannot redirect the suite;
+  - a `RefreshDatabase` probe with an unsafe database aborts before migrating.
+- Tests that connect to the database skip with an explicit reason when `DB_PASSWORD` is not exported.
 
 ## 4. Highlighting boundary matrix
 

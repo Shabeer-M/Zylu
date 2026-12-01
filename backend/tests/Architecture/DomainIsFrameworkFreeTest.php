@@ -14,7 +14,7 @@ class DomainIsFrameworkFreeTest extends LayerTestCase
         $domain = $this->requireLayer('app/Domain', 'M2');
 
         $this->assertNoViolations(
-            LayerRules::violations($domain, LayerRules::DOMAIN_FORBIDDEN, self::basePath()),
+            LayerRules::violations($domain, LayerRules::domainForbidden(), self::basePath()),
             'app/Domain must not reference Laravel, Eloquent, Carbon, Symfony or outer layers.',
         );
     }

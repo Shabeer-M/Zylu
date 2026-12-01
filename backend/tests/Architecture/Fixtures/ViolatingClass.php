@@ -9,6 +9,7 @@
 namespace Tests\Architecture\Fixtures;
 
 use App\Infrastructure\Persistence\Models\EmployeeModel as PersistedEmployee;
+use Cache;
 use Carbon\{Carbon, CarbonImmutable as Immutable};
 use DateTimeImmutable;
 use DB;
@@ -30,5 +31,8 @@ final class ViolatingClass
         $h = \Illuminate\Support\Facades\Cache::get('key');
         $i = DB::table('employees');
         $j = PersistedEmployee::query();
+        $k = \DB::table('departments');
+        $l = \Log::info('facade alias used without import');
+        $m = Cache::get('alias imported with use Cache;');
     }
 }

@@ -14,7 +14,7 @@ class ApplicationLayerTest extends LayerTestCase
         $application = $this->requireLayer('app/Application', 'M2');
 
         $this->assertNoViolations(
-            LayerRules::violations($application, LayerRules::APPLICATION_FORBIDDEN, self::basePath()),
+            LayerRules::violations($application, LayerRules::applicationForbidden(), self::basePath()),
             'app/Application must not reference Eloquent, HTTP, facades, Infrastructure or Http.',
         );
     }

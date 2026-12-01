@@ -2,10 +2,17 @@
 
 namespace Tests\Architecture\Support;
 
+use Illuminate\Support\Facades\Facade;
+
 /**
  * Dependency rules from docs/ARCHITECTURE.md §2 and docs/TESTING_STRATEGY.md §3.
  * A reference violates a rule when its fully-qualified name starts with a forbidden prefix
  * (prefixes ending in "\\") or equals a forbidden name exactly (global aliases such as DB).
+ *
+ * Laravel's global facade aliases (DB, Cache, Log, Date, Eloquent, ...) are single-segment names
+ * that bypass namespace-prefix rules, so the Domain and Application rule sets also forbid every
+ * alias from Facade::defaultAliases(). None of them is a PHP built-in class name, so legitimate
+ * built-ins such as DateTimeImmutable or InvalidArgumentException stay allowed.
  */
 final class LayerRules
 {
@@ -44,7 +51,34 @@ final class LayerRules
         'App\\Models\\',
         'App\\Infrastructure\\Persistence\\',
         'DB',
+        'Eloquent',
     ];
+
+    /**
+     * Laravel's default global facade aliases, read from the framework (47 in Laravel 13).
+     *
+     * @return list<string>
+     */
+    public static function laravelFacadeAliases(): array
+    {
+        return array_values(array_map('strval', Facade::defaultAliases()->keys()->all()));
+    }
+
+    /**
+     * @return list<string>
+     */
+    public static function domainForbidden(): array
+    {
+        return array_values(array_unique([...self::DOMAIN_FORBIDDEN, ...self::laravelFacadeAliases()]));
+    }
+
+    /**
+     * @return list<string>
+     */
+    public static function applicationForbidden(): array
+    {
+        return array_values(array_unique([...self::APPLICATION_FORBIDDEN, ...self::laravelFacadeAliases()]));
+    }
 
     /**
      * @param  list<string>  $forbidden
