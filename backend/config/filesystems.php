@@ -33,7 +33,8 @@ return [
         'local' => [
             'driver' => 'local',
             'root' => storage_path('app/private'),
-            'serve' => true,
+            // Disabled: the API serves no files, so the signed storage/{path} GET/PUT routes are not registered.
+            'serve' => false,
             'throw' => false,
             'report' => false,
         ],

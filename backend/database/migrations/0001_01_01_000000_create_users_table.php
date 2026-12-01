@@ -21,11 +21,7 @@ return new class extends Migration
             $table->timestamps();
         });
 
-        Schema::create('password_reset_tokens', function (Blueprint $table) {
-            $table->string('email')->primary();
-            $table->string('token');
-            $table->timestamp('created_at')->nullable();
-        });
+        // password_reset_tokens intentionally omitted: there is no password reset flow (docs/DATABASE_DESIGN.md §2.3).
 
         Schema::create('sessions', function (Blueprint $table) {
             $table->string('id')->primary();
@@ -42,8 +38,7 @@ return new class extends Migration
      */
     public function down(): void
     {
-        Schema::dropIfExists('users');
-        Schema::dropIfExists('password_reset_tokens');
         Schema::dropIfExists('sessions');
+        Schema::dropIfExists('users');
     }
 };
