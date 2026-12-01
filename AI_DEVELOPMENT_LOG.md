@@ -236,3 +236,43 @@ GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, DROP, INDEX, REFERENCES ON 
 **Git safety:** the password appeared in 0 tracked files and 0 commits across all history (checked by value, without printing it).
 **Notes:** M1 tests do not use the database. From M3, database tests need `DB_PASSWORD` exported in the shell, because the committed `.env.testing` holds no secret.
 **Human review:** Database setup approved and executed. Documentation updated before PR review.
+
+## 2026-12-01 — PR #1: self-review and correction of four Medium findings
+
+**Review:** At the human's request the agent reviewed PR #1 (its own work), disclosing that it was not independent and backing every finding with an executed check. **No Critical or High findings.** Four Medium findings; recommendation REQUEST CHANGES; ten Low findings deferred.
+**Prompt (summary):** Fix the four Medium findings on `feat/backend-foundation` only. Use the existing database setup without modifying `zylu_ems`. No M2, no merge, no Low findings unless needed.
+**Agent:** Claude Code (Claude Opus 5.5)
+
+**Baseline:** snapshot of `zylu_ems` (tables, row counts, `CHECKSUM TABLE ... EXTENDED`) before any change.
+
+**M3, PHP constraint (`edfb6f6`):**
+- `composer.json` `"php": "^8.3"` → `"^8.4.1"`. The locked Symfony 8.2 runtime components and PHPUnit 13.4 require PHP ≥ 8.4.1.
+- `composer update --lock` reported "Nothing to modify in lock file": only `content-hash` and `platform.php` changed.
+- README and PLATFORM_CONFIGURATION §1/§1.4 explain why.
+
+**M1, test database safety (`60f931a`):**
+- **Key finding:** `<env name="DB_DATABASE" force="true">` alone did **not** stop an exported `DB_DATABASE=zylu_ems`. Laravel reads `$_SERVER` first and PHPUnit's `<env>` doesn't overwrite it. Adding `<server ... force="true">` fixed it (verified for `DB_DATABASE`, `DB_CONNECTION` and both together).
+- `TestingDatabaseGuard`, called in `Tests\TestCase::setUpTraits()` before Laravel boots the database traits, requires mysql/mysql/`zylu_ems_testing` and uncached configuration. It reads configuration only and never connects.
+- **Tests:** unit tests for the rule; in-process checks of the effective connection and actual `SELECT DATABASE()`; PHPUnit **subprocess** tests:
+  - hostile exports still resolve to `zylu_ems_testing`, with configuration asserted before connecting;
+  - a `RefreshDatabase` probe with a non-existent unsafe database aborts with the guard message and never reaches "Unknown database".
+- **Sabotage checks:** removing the `<server>` forcing, or the guard call, made the matching test fail. Files were restored byte-for-byte.
+
+**M4, seeded login (`799128a`):** `DatabaseSeeder` no longer creates `test@example.com` / factory password. A comment points to the environment-driven admin seeder; none was implemented early. `DatabaseSeederTest` seeds `zylu_ems_testing` in a rolled-back transaction and asserts no users. `db:seed --env=testing` left users at 0 → 0.
+
+**M2, architecture guards (`624fcc0`):**
+- Domain and Application rules now also forbid Laravel's 47 facade aliases, read from `Facade::defaultAliases()`. None collides with a PHP built-in.
+- `SourceScanner` detects all listed clock functions, relative or no-argument date construction (including `new X` without parentheses), Carbon `parse`/`make`/`create()`/`createFrom*`, `createFromFormat` without `!`/`|`, and SQL clock functions in strings. Absolute ISO dates and `@timestamps` stay allowed.
+- **Fixtures:** 24 annotated violations, an allowed-construction fixture, and a fully-qualified-alias fixture. Limitations are documented.
+- **Proof:** the original review probe is now fully detected, and with the old scanner and rules swapped back in, the three new detection tests fail.
+- One style fix applied by Pint (an imported class in a docblock).
+
+**Results (final state):**
+- PHPUnit: 58 tests. 54 passed and 4 skipped (M2 layer guards) with `DB_PASSWORD` exported; 52 passed and 6 skipped without it. Same result with hostile `DB_DATABASE=zylu_ems DB_CONNECTION=sqlite` exports.
+- Pint passed; Larastan level 6 at 0 errors; `composer validate --strict` valid.
+- Boot: `/up` 200; unknown API route returns the JSON 404. `/sanctum/csrf-cookie` was deliberately not re-run, because it writes a session row into `zylu_ems`.
+
+**Development database:** after all work, the `zylu_ems` snapshot (tables, row counts, extended checksums) is **identical** to the baseline. The probe database `zylu_ems_guard_probe_does_not_exist` was never created.
+**Deferred Low findings:** L1–L10 from the review (skeleton package name and SQLite create-project script; config referencing removed tables; legacy timezone aliases; skip-forever risk; bare `/api` path; 422 message wording; weak non-API assertion; committed test `APP_KEY`; `composer dev` needs Node; deferred `.env.example` keys).
+**Human review:** Pending re-review of PR #1.
+
