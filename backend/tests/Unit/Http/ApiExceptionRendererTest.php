@@ -42,11 +42,11 @@ class ApiExceptionRendererTest extends TestCase
     public static function knownHttpStatuses(): array
     {
         return [
-            '403' => [403, 'FORBIDDEN', 'This action is unauthorized.'],
-            '404' => [404, 'NOT_FOUND', 'The requested resource was not found.'],
-            '405' => [405, 'METHOD_NOT_ALLOWED', 'The HTTP method is not allowed for this resource.'],
-            '419' => [419, 'CSRF_TOKEN_MISMATCH', 'CSRF token mismatch.'],
-            '429' => [429, 'TOO_MANY_REQUESTS', 'Too many requests. Please try again later.'],
+            'forbidden' => [403, 'FORBIDDEN', 'This action is unauthorized.'],
+            'not found' => [404, 'NOT_FOUND', 'The requested resource was not found.'],
+            'method not allowed' => [405, 'METHOD_NOT_ALLOWED', 'The HTTP method is not allowed for this resource.'],
+            'csrf token mismatch' => [419, 'CSRF_TOKEN_MISMATCH', 'CSRF token mismatch.'],
+            'too many requests' => [429, 'TOO_MANY_REQUESTS', 'Too many requests. Please try again later.'],
         ];
     }
 
@@ -72,9 +72,9 @@ class ApiExceptionRendererTest extends TestCase
     public static function otherHttpStatuses(): array
     {
         return [
-            '400' => [400, 'BAD_REQUEST'],
-            '414' => [414, 'URI_TOO_LONG'],
-            '503' => [503, 'SERVICE_UNAVAILABLE'],
+            'bad request' => [400, 'BAD_REQUEST'],
+            'uri too long' => [414, 'URI_TOO_LONG'],
+            'service unavailable' => [503, 'SERVICE_UNAVAILABLE'],
         ];
     }
 

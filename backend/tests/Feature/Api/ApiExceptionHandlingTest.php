@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\Api;
 
+use App\Models\User;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Http\Request;
@@ -31,7 +32,7 @@ class ApiExceptionHandlingTest extends TestCase
             });
             Route::get('protected', fn () => ['ok' => true])->middleware('auth:sanctum');
             Route::get('forbidden', fn () => throw new AuthorizationException('policy internals'));
-            Route::get('missing-model', fn () => throw (new ModelNotFoundException)->setModel('App\\Secret\\Model', [7]));
+            Route::get('missing-model', fn () => throw (new ModelNotFoundException)->setModel(User::class, [7]));
             Route::get('get-only', fn () => ['ok' => true]);
             Route::get('csrf', fn () => throw new TokenMismatchException);
             Route::get('throttled', fn () => ['ok' => true])->middleware('throttle:1,1');
@@ -88,7 +89,8 @@ class ApiExceptionHandlingTest extends TestCase
             ->assertNotFound()
             ->assertJsonPath('code', 'NOT_FOUND');
 
-        $this->assertStringNotContainsString('Secret', (string) $response->getContent());
+        $this->assertStringNotContainsString('User', (string) $response->getContent());
+        $this->assertStringNotContainsString('App\\\\Models', (string) $response->getContent());
     }
 
     #[Test]
