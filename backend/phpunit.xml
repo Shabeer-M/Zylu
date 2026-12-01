@@ -26,7 +26,18 @@
         <env name="BCRYPT_ROUNDS" value="4"/>
         <env name="BROADCAST_CONNECTION" value="null"/>
         <env name="CACHE_STORE" value="array"/>
-        <!-- Database settings come from .env.testing (MySQL zylu_ems_testing), not SQLite: docs/DATABASE_DESIGN.md §8. -->
+        <!--
+            Database safety (PR #1 review, finding M1): the test database is FORCED so an exported
+            DB_DATABASE / DB_CONNECTION (e.g. after `set -a; source .env`) can never redirect the suite
+            to the development database. Both <env> and <server> are required: Laravel reads $_SERVER
+            before $_ENV/getenv(), and PHPUnit's <env> does not overwrite $_SERVER.
+            Host, user and collation come from .env.testing; DB_PASSWORD from the shell (never committed).
+            Tests\TestCase additionally refuses to run unless the effective connection is mysql/zylu_ems_testing.
+        -->
+        <env name="DB_CONNECTION" value="mysql" force="true"/>
+        <env name="DB_DATABASE" value="zylu_ems_testing" force="true"/>
+        <server name="DB_CONNECTION" value="mysql" force="true"/>
+        <server name="DB_DATABASE" value="zylu_ems_testing" force="true"/>
         <env name="MAIL_MAILER" value="array"/>
         <env name="QUEUE_CONNECTION" value="sync"/>
         <env name="SESSION_DRIVER" value="array"/>
