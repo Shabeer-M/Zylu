@@ -54,7 +54,11 @@ return [
             'password' => env('DB_PASSWORD', ''),
             'unix_socket' => env('DB_SOCKET', ''),
             'charset' => env('DB_CHARSET', 'utf8mb4'),
-            'collation' => env('DB_COLLATION', 'utf8mb4_unicode_ci'),
+            // Case- and accent-insensitive collation required by docs/DATABASE_DESIGN.md (search, unique email).
+            'collation' => env('DB_COLLATION', 'utf8mb4_0900_ai_ci'),
+            // Session time zone forced to UTC: the local MySQL server's system time zone is IST
+            // (docs/PLATFORM_CONFIGURATION.md §1.2, T4). Business dates never come from MySQL.
+            'timezone' => env('DB_TIMEZONE', '+00:00'),
             'prefix' => '',
             'prefix_indexes' => true,
             'strict' => true,

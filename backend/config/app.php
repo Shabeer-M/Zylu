@@ -69,6 +69,20 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | Business Timezone
+    |--------------------------------------------------------------------------
+    |
+    | The timezone that defines the business calendar date ("today") used by
+    | the long-service highlighting rule and joining-date validation. Stored
+    | timestamps stay in UTC (see 'timezone' above). This value is consumed
+    | only by the Clock implementation (docs/adr/ADR-002).
+    |
+    */
+
+    'business_timezone' => env('BUSINESS_TIMEZONE', 'Asia/Kolkata'),
+
+    /*
+    |--------------------------------------------------------------------------
     | Application Locale Configuration
     |--------------------------------------------------------------------------
     |
