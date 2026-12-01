@@ -1,6 +1,6 @@
 # Zylu Employee Management System
 
-> **Status:** Phase 1 specification approved and published. **M1 (backend foundation)** is complete on `feat/backend-foundation`, including MySQL setup and verification, and is awaiting PR review. Sections marked _TBD (Mx)_ are completed in the named milestone.
+> **Status:** M1 (backend foundation) is merged. **M2 (backend domain and long-service highlighting)** is on `feat/backend-domain-highlighting`, awaiting review. Sections marked _TBD (Mx)_ are completed in the named milestone.
 
 A Flutter (Android, iOS, Web) + Laravel 13 + MySQL employee directory. **Active employees with more than five calendar years of service are highlighted in green**, with an accessible "More than 5 years" badge. The backend owns the rule. See [ADR-002](docs/adr/ADR-002-employee-highlighting-rule.md).
 
@@ -91,30 +91,35 @@ curl -i http://127.0.0.1:8000/api/v1/unknown         # 404 {"message": "...", "c
 
 At M1 the API has **no business endpoints**. They arrive with authentication (M4), departments (M5) and employees (M6).
 
-### Backend structure (M1)
+### Backend structure (M2)
 
 ```text
 backend/
 ├── app/
-│   ├── Http/
-│   │   ├── Controllers/Controller.php          base controller (no endpoints yet)
-│   │   ├── Exceptions/ApiExceptionRenderer.php exception → JSON error envelope for api/*
-│   │   ├── Middleware/ForceJsonResponse.php    every /api request expects JSON
-│   │   └── Responses/ApiErrorResponse.php      {message, code, errors?} builder
+│   ├── Domain/                                 pure PHP: no Laravel, Eloquent, Carbon or HTTP
+│   │   ├── Shared/Time/                        CalendarDate (date-only, explicit leap arithmetic), Clock, InvalidCalendarDate
+│   │   └── Employee/                           Entities/Employee, Enums/EmploymentStatus, ValueObjects/DepartmentRef,
+│   │                                           Services/LongServiceHighlightPolicy, Exceptions/InvalidEmployee
+│   ├── Application/                            pure PHP; depends on Domain only
+│   │   ├── Shared/BusinessDate.php             reads the Clock once per scope (request, job or command)
+│   │   └── Employee/                           UseCases/AssessLongServiceStatus, DTOs/LongServiceStatus
+│   ├── Infrastructure/
+│   │   ├── Time/SystemClock.php                current instant → Asia/Kolkata date (the only clock read)
+│   │   └── Providers/DomainServiceProvider.php Clock singleton, BusinessDate scoped (+ reset per request), policy
+│   ├── Http/                                   ApiExceptionRenderer, ForceJsonResponse, ApiErrorResponse (no endpoints yet)
 │   ├── Models/User.php                         Sanctum HasApiTokens (moves to Infrastructure in M4)
 │   └── Providers/AppServiceProvider.php        validates BUSINESS_TIMEZONE at boot
-├── bootstrap/app.php                           api routing, ForceJsonResponse, renderer registration
-├── config/                                     app.business_timezone, MySQL collation/timezone, sanctum
-├── database/migrations/                        users+sessions, cache, personal_access_tokens
-├── routes/api.php                              /api/v1 group (empty until M4)
+├── bootstrap/                                  app.php (api routing, exceptions), providers.php (+ DomainServiceProvider)
+├── config/ · database/migrations/ · routes/api.php (/api/v1, empty until M4)
 └── tests/
-    ├── Unit/Http/                              renderer mapping rules (no framework boot)
-    ├── Feature/Api/                            JSON error handling through the HTTP kernel
-    ├── Feature/Configuration/                  timezone and database configuration
-    └── Architecture/                           layer guards + token-based SourceScanner
+    ├── Unit/                                   Domain (CalendarDate, policy, Employee), Application, Infrastructure (SystemClock), Http
+    ├── Feature/                                API error handling, business-date binding, configuration, database safety
+    ├── Architecture/                           mandatory layer guards, Clock rule, token-based SourceScanner
+    ├── Support/                                FixedClock, SequenceClock, TestingDatabaseGuard
+    └── Probes/                                 subprocess-only probes (not in any suite)
 ```
 
-`app/Domain`, `app/Application` and `app/Infrastructure` are created in M2–M4 (see [ARCHITECTURE.md §3](docs/ARCHITECTURE.md#3-backend-laravel-13-php-86)).
+**Long-service rule (ADR-002):** an employee is highlighted iff they are `active` **and** the business date (Asia/Kolkata) is strictly after their fifth calendar anniversary. A 29 February joiner's anniversary is 28 February in non-leap years. The database filter cutoff (M6) is `today − 5 years`, with 29 February rolling to 1 March. Persistence arrives in M3 and the API in M5–M6.
 
 ## 7. Frontend setup
 _TBD (M7):_ `flutter pub get` → run with `--dart-define-from-file=config/dev.<platform>.json`. Notes for the Android emulator (`10.0.2.2`), iOS simulator, Web (`--web-port=8080`) and physical devices (`adb reverse`).
@@ -134,7 +139,7 @@ composer validate --strict
 - **The test database is forced and guarded.** `phpunit.xml` forces `DB_CONNECTION=mysql` and `DB_DATABASE=zylu_ems_testing`, so exported variables can't redirect the suite. `Tests\TestCase` also refuses to run unless the effective database is exactly `zylu_ems_testing` and configuration isn't cached (`php artisan config:clear` if it is).
 - **Without `DB_PASSWORD`**, the few tests that open a real connection are **skipped** with that reason; everything else runs.
 - Tests use `.env.testing`, which points at MySQL `zylu_ems_testing` and never SQLite. The committed `.env.testing` deliberately contains **no password**, so **database tests require `DB_PASSWORD` to be exported in the shell**. The M1 tests do not touch the database. From M3 onward, run for example `export DB_PASSWORD="$(sed -n 's/^DB_PASSWORD=//p' .env)"` before `vendor/bin/phpunit`. A variable already in the environment takes precedence over `.env.testing`.
-- Architecture guards for layers that do not exist yet (Domain, Application) report **skipped** with the milestone that introduces them.
+- Architecture guards are **mandatory**: a missing Domain, Application, Infrastructure or Http layer fails the suite. Nothing is skipped for a missing directory.
 - In agent environments, `laravel/pao` prints PHPUnit results as compact JSON. In a normal terminal, output is the standard PHPUnit format.
 
 Flutter: _TBD (M7)._ Strategy: [docs/TESTING_STRATEGY.md](docs/TESTING_STRATEGY.md).
