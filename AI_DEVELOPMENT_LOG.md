@@ -1,0 +1,152 @@
+# AI Development Log
+
+This log records how Claude Code (the AI coding agent) and the human developer built this project: important prompts, AI-generated work, architectural decisions, human reviews, corrections and **test results that were actually executed**.
+
+## Conventions
+
+- One entry per working session or milestone step, newest at the bottom.
+- **Test results** are copied from real command output. If something was not run, the entry says so and why.
+- **Human review** is filled in by the human reviewer, or recorded by the agent quoting the human's decision.
+- Prompts are summarised. Long prompts are quoted only where the wording matters.
+
+### Entry template
+
+```markdown
+## YYYY-MM-DD — <Milestone / topic>
+
+**Prompt (summary):** …
+**Agent:** Claude Code (<model>)
+**Work produced:** files / branches / commits
+**Decisions:** … (link ADRs)
+**Commands executed:** …
+**Test results:** <command> → <real summary output> | Not run: <reason>
+**Issues / corrections:** …
+**Human review:** Pending | Approved | Changes requested — <notes>
+```
+
+## Decision index
+
+| Date | Decision | Record |
+|---|---|---|
+| 2026-12-01 | Strict-but-pragmatic Clean Architecture | ADR-001 (proposed) |
+| 2026-12-01 | Highlight rule: clamped anniversaries, rolling cutoff, injected Clock, business timezone | ADR-002 (proposed) |
+| 2026-12-01 | Sanctum: tokens on mobile, SPA cookies on web | ADR-003 (proposed) |
+| 2026-12-01 | Database: departments FK RESTRICT, DATE joining_date, ENUM status, MySQL tests | ADR-004 (proposed) |
+| 2026-12-01 | Flutter: feature-first, sealed Result, factory BLoCs, go_router | ADR-005 (proposed) |
+
+---
+
+## 2026-12-01 — Phase 0: Project understanding
+
+**Prompt (summary):** Human provided the project context and engineering standards (Flutter Clean Architecture with BLoC/get_it/Dio, Laravel Clean Architecture, MySQL, REST, testing expectations, AI-native process) and asked for understanding, proposed architecture, risks, questions and sequence, with **no files or code**.
+**Agent:** Claude Code (Claude Opus 5.5)
+**Work produced:** Conversational response only. The repository was inspected read-only (empty `backend/`, `frontend/`, `docs/`; empty README and log; no commits).
+**Decisions proposed:** Backend authority for `is_highlighted`. Rule placed in a Domain policy with an injected Clock. Database filter to share the policy's cutoff. Non-colour highlight indicator.
+**Questions raised:** Meaning of "more than five years", leap-day handling, status representation, future joining dates, department normalisation, delete semantics, Flutter scope, auth, platforms, versions, Git workflow.
+**Test results:** Not applicable (no code).
+**Human review:** Answered in the Phase 1 brief (approved decisions D1–D12).
+
+## 2026-12-01 — Phase 1: Specification & architecture
+
+**Prompt (summary):** Phase 1 brief with approved decisions (strict >5 calendar years, 29 Feb → 28 Feb, departments table, hard delete, full Flutter CRUD, search, filters, pagination, Sanctum, Android/iOS/Web, feature branches and milestone PRs). Asked for the specification set under `docs/`, a README outline, the log structure, a roadmap and acceptance criteria, plus a toolchain compatibility check. **No implementation, installs, migrations or config changes.** (The first paste was truncated; the agent stopped and asked for the remainder rather than assuming it.)
+**Agent:** Claude Code (Claude Opus 5.5)
+
+**Commands executed (read-only):**
+- `php -v`, `php -m`, `composer --version`, `flutter --version`, `dart --version`, `flutter doctor`, `mysql --version`, `mysqladmin ping`, `SELECT VERSION(), @@time_zone, …`, `brew services list`, `lsof -iTCP:3306`, `git log` / `git remote -v`.
+- Registry queries (HTTP GET only): Packagist for `laravel/framework`, `laravel/laravel`, `laravel/sanctum`, `laravel/pint`, `phpunit/phpunit`, `pestphp/pest`, `larastan/larastan`, `nesbot/carbon`. pub.dev for `flutter_bloc`, `bloc`, `bloc_concurrency`, `get_it`, `dio`, `equatable`, `bloc_test`, `mocktail`, `flutter_secure_storage`, `go_router`, `intl`, `web`, `flutter_lints`. Laravel 13.x CI workflow (PHP matrix) and skeleton `composer.json` / `.env.example`.
+
+**Findings:**
+- PHP 8.6.0, Composer 2.11.3, MySQL 26.10.0 (running, IST system timezone), Flutter 3.47.9 / Dart 3.13.7, Android SDK 36.1.0, Chrome OK.
+- **Xcode not installed** → iOS cannot be built locally (T1/Q3).
+- Laravel 13.44.1 requires PHP ^8.3. Laravel's own CI covers PHP 8.6 with PHPUnit 13.3. The skeleton pins PHPUnit ^12.5, so the plan bumps it to ^13.4 (T2).
+- No git commits and no remote yet (Q4).
+
+**Verification performed:** A throwaway Python prototype (scratchpad, not part of the repo) checked that the "rolling" query cutoff (`today − 5y`, with 29 Feb → 1 Mar) is equivalent to the per-employee rule (`today > joining + 5y`, with 29 Feb → 28 Feb). Result: **15,008,442 (joining, today) pairs, 0 mismatches**. A naive cutoff that clamps to 28 Feb gives **2 mismatches**. This finding shaped ADR-002 and becomes a PHP test in M2.
+
+**Work produced (uncommitted, pending approval):**
+- `docs/PRD.md`, `docs/REQUIREMENTS.md` (business rules, FR/FF/NFR, assumptions, acceptance criteria), `docs/API_SPECIFICATION.md`, `docs/DATABASE_DESIGN.md`, `docs/ARCHITECTURE.md`, `docs/TESTING_STRATEGY.md`, `docs/SECURITY_DESIGN.md`, `docs/PLATFORM_CONFIGURATION.md`, `docs/ROADMAP.md` (milestones, Git conventions, risks, open questions)
+- `docs/adr/ADR-001` … `ADR-005`
+- `README.md` (outline), `AI_DEVELOPMENT_LOG.md` (this structure)
+
+**Decisions:** See the decision index above (all *proposed*).
+**Refinements to the brief's proposed structures:** Domain/Shared (CalendarDate, Clock, Pagination), Application Auth port (`Authenticator`), no Domain/Auth, Flutter `core/routing`, `core/session`, `core/pagination`, `core/widgets`, `config/*.json`. Rationale in ARCHITECTURE §3.2 and §4.2.
+**Test results:** Not applicable (documentation phase; no application code exists).
+**Human review:** See next entry.
+
+## 2026-12-01 — Phase 1 review: PRD approved with clarifications C1–C8
+
+**Prompt (summary):** Human reviewed `docs/PRD.md` and approved it with clarifications. The review arrived in two parts: the first message was cut off mid-item 5, and the agent asked for the rest before applying it. Human decisions:
+- **C1, Administrator role:** a single Administrator role. No extra roles, permissions matrix or RBAC. Accounts are provisioned through seeding or an authorised operator. Public registration is disabled.
+- **C2, Departments:** complete Department CRUD APIs in Laravel. Flutter is read-only (selection in employee forms, filter in the list). No department management screens.
+- **C3, iOS:** Android, iOS and Web remain targets. Xcode is not installed, so local iOS build, simulator and verification are excluded from the locally verified acceptance criteria. Never claim iOS passes. Document iOS as pending Xcode. Verify Android and Web.
+- **C4, Employee codes:** entered by the administrator, unique, validated by the backend. No generation.
+- **C5, Timezone:** `Asia/Kolkata` business timezone, used consistently by the Clock and the policy. Date-only semantics. UTC timestamps. The anniversary calculation and the database filter share identical business-date semantics. 29 Feb → 28 Feb. Leap and non-leap boundary tests. No 365-day approximations.
+- **C6, Web auth and hosting:** keep Sanctum cookie auth for Web, deployed under compatible domains. Document the cookie, CORS, CSRF and stateful-domain configuration. Mobile uses bearer tokens in secure storage. No tokens in `localStorage`. Any fallback must be documented and tested, never a silent weakening.
+- **C7, Database setup:** no DB or user creation and no MySQL configuration changes during specification. Explicit approval is required before M1 DB setup.
+- **C8, PHPUnit:** verify Laravel 13.44 / PHP 8.6 / PHPUnit 13.4 / testing deps. No blind override of starter constraints. Record the decision.
+- **Execution boundaries (item 10):** documentation only. No code, dependency installs, migrations, DB changes, machine settings, commits or branches. Do not start M1.
+
+**Agent:** Claude Code (Claude Opus 5.5)
+
+**Commands executed (read-only or scratch-only):**
+- Packagist metadata queries for `require`/`conflict` of `laravel/framework`, `nunomaduro/collision`, `laravel/pao`, `mockery/mockery`, `phpunit/phpunit`, `larastan/larastan`, `phpstan/phpstan`, `laravel/pint`, `laravel/pail`, `laravel/tinker`, `fakerphp/faker`, `laravel/sanctum`.
+- `composer update --dry-run --no-plugins --no-scripts` on throwaway `composer.json` files in the session scratch directory (outside the repo), once with `phpunit ^12.5.12` and once with `^13.4`. Both resolved with no conflicts (PHPUnit 12.5.45 and 13.4.8 respectively). No `vendor/` or lock file was produced.
+- `flutter pub get --dry-run` on a throwaway `pubspec.yaml` in the scratch directory. Resolved with no conflicts. No lock file or `.dart_tool` was produced.
+- A link and anchor checker over all 16 documents (scratch script): 47 internal links, 0 problems.
+
+**Decisions incorporated:**
+- PHPUnit `^13.4` chosen on evidence (Laravel's PHP 8.6 CI uses PHPUnit 13.3, no declared conflicts, dry-run resolution OK), with the verified fallback `^12.5.12`. Runtime confirmation is deferred to the M1 test run. Recorded in PLATFORM_CONFIGURATION §1.3.
+- One business date per request. A custom `JoiningDateNotInFuture` rule replaces Laravel's `before_or_equal:today` (ADR-002 §7). `BusinessDateSourceTest` architecture test.
+- Web auth checklist (SECURITY_DESIGN §2.3) and an explicit no-silent-fallback policy (§2.4). The web client never sends `device_name` and rejects token responses (`ConfigurationFailure`). The in-memory-token mode is documented but not built.
+- Platform verification labels on the acceptance criteria ([host] / [Web] / [Android]). iOS is not locally verified.
+
+**Consistency issues found and fixed:**
+1. `joining_date ≤ today` validation would have used UTC via Laravel's `today` keyword, disagreeing with the IST business date between 00:00 and 05:30. Fixed with the Clock-based rule and AC-08.
+2. Dev `SESSION_DOMAIN=localhost` can be rejected by browsers. Changed to empty (host-only cookie) in the env example and the dev/prod table.
+3. Physical-device Android instructions referenced `127.0.0.1` without a matching committed config. Added `config/dev.android-device.json` (`adb reverse`).
+4. Web must use `localhost` for both origins. Mixing in `127.0.0.1` breaks same-site cookies. Now documented.
+5. Earlier fallback wording ("in-memory token fallback") read as an automatic degradation. Replaced with a documented-not-built option that requires an ADR, approval, a flag and tests.
+6. Stale status lines, stale open-question references (Q2, Q8) and assumption ordering in REQUIREMENTS were corrected.
+
+**Observation:** `docs/API_SPECIFICATION.md` was re-indented by two spaces on every line outside the agent's edits (probably an editor action). It still renders correctly. The agent matched the indentation in its own inserted lines and did not revert it, and has flagged it for the human.
+
+**Work produced (uncommitted):** PRD (§9 C1–C8), REQUIREMENTS, API_SPECIFICATION, ARCHITECTURE, DATABASE_DESIGN, SECURITY_DESIGN, PLATFORM_CONFIGURATION, TESTING_STRATEGY, ROADMAP, ADR-002, ADR-003, ADR-004, README, this log.
+**Test results:** Not applicable. No application code exists. Dependency dry runs are resolution checks, not tests.
+**Human review:** PRD approved with clarifications. Final approval of the full specification set and permission to start M1 are pending.
+
+## 2026-12-01 — Phase 1 technical review: ADR-002 and API specification (TR1–TR6)
+
+**Prompt (summary):** Human approved the design in principle and requested corrections before final spec approval:
+- TR1: a request-scoped business date (Clock read once per request, shared by highlighting, completed years, filter, validation and `meta.as_of`; safe across midnight; Domain stays framework-free).
+- TR2: explicit `CalendarDate` arithmetic (29 Feb clamp, 1 Mar rolling cutoff, no implicit PHP/Carbon overflow), plus tests for exact 5 years, 5 years + 1 day, leap/non-leap and active/inactive, and a **database-level** equivalence test of the SQL filter against the policy.
+- TR3: accurate auth wording. Do not claim a browser can never receive a token. Document client obligations and real security boundaries.
+- TR4: token lifecycle (expiration config, `expires_at` generation, rejection, logout, session invalidation, tests).
+- TR5: search on derived `full_name`, wildcard escaping, collation.
+- TR6: complete department list for Flutter despite pagination.
+
+Documentation only. No code, installs, DBs, migrations, commits or branches.
+
+**Agent:** Claude Code (Claude Opus 5.5)
+
+**Verification performed (read-only):** Fetched the Sanctum v4.5.0 sources (`src/Guard.php`, `src/HasApiTokens.php`, `config/sanctum.php`, `PruneExpired.php`) from GitHub into the session scratch directory to ground TR4. Confirmed:
+- The guard rejects tokens whose `expires_at` is past, **and** tokens older than `sanctum.expiration` when set.
+- The shipped `sanctum.expiration` is `null`, with **no env variable**.
+- Cookie sessions authenticate with a `TransientToken`.
+- `sanctum:prune-expired --hours` deletes tokens whose `expires_at` is more than that many hours past.
+
+**Correction to earlier docs:** the previous spec implied `SANCTUM_EXPIRATION` drove expiry. That was inaccurate for the shipped config. It is now `AUTH_TOKEN_TTL_MINUTES` → per-token `expires_at`, with `sanctum.expiration` left `null` as the single mechanism.
+
+**Decisions:**
+- TR1: `App\Application\Shared\BusinessDate` (pure PHP) memoises `Clock::today()`. It is bound with `$app->scoped()` in the Infrastructure provider, is the only `Clock` consumer (architecture test), and is read by use cases and `JoiningDateNotInFuture`. The policy takes `today` as a parameter. Tested with `SequenceClock` (simulated midnight) and a scope-reset test. Alternative "store the date on the Request in middleware" was rejected because it couples Application to HTTP and doesn't cover CLI or jobs.
+- TR2: integer-based `addYearsClamped` / `subYearsRolling` with explicit Gregorian leap rules (incl. 1900/2100). A static test forbids `modify`/`DateInterval`/Carbon in `CalendarDate`. A MySQL equivalence test covers ~5,800 active and inactive rows over many leap, non-leap and century "today" values, comparing true-set, false-set, disjointness and union.
+- TR3: rewritten in API_SPECIFICATION §4.1, SECURITY_DESIGN §2.4 (renamed "Web client guarantees and security boundaries") and ADR-003. It now states that credentialed clients can always request tokens, CORS is not access control, and XSS can still ride a live cookie session.
+- TR4: SECURITY_DESIGN §2.1 table plus a test plan (freezeTime/travel, `forgetGuards()`, same-device replacement, current-token-only logout, session invalidation, prune).
+- TR5: OR of `LIKE` on the individual columns and `CONCAT(first_name, ' ', last_name)` with an explicit `ESCAPE '!'`. Whitespace normalisation. ai_ci collation gives case- and accent-insensitive matching. Reverse name order is explicitly not supported.
+- TR6: Flutter fetches all department pages (`per_page=100`), de-duplicates, and fails explicitly past a 20-page cap. No new endpoint.
+
+**Documents changed:** ADR-002 (rewritten, sections renumbered), ADR-003, ADR-005, API_SPECIFICATION, SECURITY_DESIGN, ARCHITECTURE, DATABASE_DESIGN, TESTING_STRATEGY, REQUIREMENTS (BR-5, BR-13, FF-07, AC-09, AC-09a, AC-12, AC-16, AC-19, AC-25, AC-48), ROADMAP (TR table, M2/M3/M4/M9, R13/R14), PLATFORM_CONFIGURATION (env var).
+
+**Consistency:** all references to ADR-002 sections were updated after renumbering. The earlier log entry's mention of "ADR-002 §7" refers to the pre-renumbering document; that content is now §3 and §9. Link checker: 49 internal links, 0 problems.
+
+**Test results:** Not applicable (documentation only).
+**Human review:** Pending.

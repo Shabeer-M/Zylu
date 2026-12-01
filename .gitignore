@@ -1,0 +1,56 @@
+# ---------------------------------------------------------------
+# Zylu Employee Management System — root .gitignore
+# Patterns from docs/ROADMAP.md §3 ("Never committed").
+# Laravel and Flutter each add their own .gitignore when scaffolded (M1, M7).
+# ---------------------------------------------------------------
+
+# Secrets and environment files (keep only the committed templates)
+.env
+.env.*
+!.env.example
+!.env.testing
+*.pem
+*.key
+*.p12
+*.jks
+*.keystore
+key.properties
+auth.json
+
+# Flutter environment overrides with machine-specific values
+frontend/config/*.local.json
+frontend/config/prod.json
+
+# Backend dependencies and runtime artefacts
+backend/vendor/
+backend/storage/*.key
+backend/.phpunit.cache/
+backend/.phpunit.result.cache
+
+# Flutter / Dart build artefacts
+.dart_tool/
+build/
+.flutter-plugins
+.flutter-plugins-dependencies
+**/android/.gradle/
+**/android/local.properties
+**/ios/Pods/
+**/ios/.symlinks/
+**/ios/Flutter/ephemeral/
+
+# JavaScript tooling (not used, guarded anyway)
+node_modules/
+
+# Coverage and test output
+coverage/
+
+# IDE and OS files
+.idea/
+.vscode/
+*.iml
+*.swp
+.DS_Store
+Thumbs.db
+
+# Local Claude Code settings
+.claude/settings.local.json

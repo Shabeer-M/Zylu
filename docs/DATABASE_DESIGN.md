@@ -1,0 +1,168 @@
+# Database Design
+
+| | |
+|---|---|
+| Status | Draft. Updated for Phase 1 review clarifications C5, C7 and technical review TR1, TR2, TR5 (2026-12-01). Awaiting final spec approval. |
+| Engine | MySQL (local server 26.10.0 verified running), InnoDB, `utf8mb4` / `utf8mb4_0900_ai_ci` |
+| Related | [ADR-004](adr/ADR-004-database-design.md) · [ADR-002](adr/ADR-002-employee-highlighting-rule.md) |
+
+## 1. Entity-relationship diagram
+
+```mermaid
+erDiagram
+    DEPARTMENTS ||--o{ EMPLOYEES : "has (ON DELETE RESTRICT)"
+    USERS ||--o{ PERSONAL_ACCESS_TOKENS : "owns (polymorphic tokenable)"
+    USERS ||--o{ SESSIONS : "has (web)"
+
+    DEPARTMENTS {
+        bigint_unsigned id PK
+        varchar_100 name UK
+        text description "nullable"
+        timestamp created_at
+        timestamp updated_at
+    }
+    EMPLOYEES {
+        bigint_unsigned id PK
+        varchar_20 employee_code UK
+        varchar_100 first_name
+        varchar_100 last_name
+        varchar_255 email UK
+        varchar_20 phone "nullable"
+        varchar_100 designation
+        bigint_unsigned department_id FK
+        date joining_date
+        enum status "active|inactive"
+        timestamp created_at
+        timestamp updated_at
+    }
+    USERS {
+        bigint_unsigned id PK
+        varchar name
+        varchar email UK
+        varchar password "bcrypt hash"
+        varchar remember_token "nullable"
+        timestamp created_at
+        timestamp updated_at
+    }
+```
+
+## 2. Tables
+
+### 2.1 `departments`
+
+| Column | Type | Null | Default | Constraint / note |
+|---|---|---|---|---|
+| `id` | BIGINT UNSIGNED AUTO_INCREMENT | no | | PK |
+| `name` | VARCHAR(100) | no | | **UNIQUE** `departments_name_unique` (the ci collation makes it case-insensitive) |
+| `description` | TEXT | yes | NULL | |
+| `created_at` | TIMESTAMP | yes | | UTC |
+| `updated_at` | TIMESTAMP | yes | | UTC |
+
+### 2.2 `employees`
+
+| Column | Type | Null | Default | Constraint / note |
+|---|---|---|---|---|
+| `id` | BIGINT UNSIGNED AUTO_INCREMENT | no | | PK |
+| `employee_code` | VARCHAR(20) | no | | **UNIQUE** `employees_employee_code_unique` |
+| `first_name` | VARCHAR(100) | no | | |
+| `last_name` | VARCHAR(100) | no | | |
+| `email` | VARCHAR(255) | no | | **UNIQUE** `employees_email_unique`. Stored lowercase. |
+| `phone` | VARCHAR(20) | yes | NULL | Stored as entered (validated format) |
+| `designation` | VARCHAR(100) | no | | Free text (see §6) |
+| `department_id` | BIGINT UNSIGNED | no | | **FK** → `departments.id` **ON DELETE RESTRICT ON UPDATE CASCADE** |
+| `joining_date` | **DATE** | no | | Date-only (BR-6). No timezone conversion possible. |
+| `status` | ENUM('active','inactive') | no | `'active'` | Strict SQL mode rejects other values |
+| `created_at` | TIMESTAMP | yes | | UTC |
+| `updated_at` | TIMESTAMP | yes | | UTC |
+
+**Deliberately absent:** `years_of_service`, `is_highlighted`, `experience` (BR-7). They are derived per request from `joining_date`, `status` and the injected clock.
+
+### 2.3 Authentication and framework tables
+
+| Table | Needed? | Why |
+|---|---|---|
+| `users` | **Yes** | Administrator accounts (Laravel default schema; `email_verified_at` kept as a nullable default column) |
+| `personal_access_tokens` | **Yes** | Sanctum bearer tokens for mobile (token hash, abilities, `last_used_at`, `expires_at`) |
+| `sessions` | **Yes** | `SESSION_DRIVER=database` for the Web SPA cookie session (ADR-003) |
+| `cache`, `cache_locks` | **Yes** | `CACHE_STORE=database` backs the rate limiter without needing Redis |
+| `password_reset_tokens` | No | No password reset flow (non-goal). Removed from the skeleton migration. |
+| `jobs`, `job_batches`, `failed_jobs` | No | No queued work. Removed from the skeleton (`QUEUE_CONNECTION=sync`). |
+
+Removing unused skeleton tables keeps the schema honest. The removal is recorded in the M1 PR.
+
+## 3. Indexes
+
+| Index | Columns | Serves |
+|---|---|---|
+| PK | `employees.id` | Lookups, tiebreaker sort |
+| UNIQUE | `employees.employee_code` | Integrity, search by code (prefix part) |
+| UNIQUE | `employees.email` | Integrity, search by email (prefix part) |
+| FK index | `employees.department_id` | Department filter, FK checks, `employees_count` |
+| `employees_status_joining_date_index` | `(status, joining_date)` | `highlighted=true` (`status='active' AND joining_date < ?`) and the status filter |
+| `employees_joining_date_index` | `(joining_date)` | `sort=joining_date` without a status filter |
+| `employees_last_name_first_name_index` | `(last_name, first_name)` | Default `sort=name` |
+| UNIQUE | `departments.name` | Integrity, sort by name |
+
+*Contains* search (`LIKE '%term%'` on `first_name`, `last_name`, `CONCAT(first_name, ' ', last_name)`, `email` and `employee_code`) cannot use B-tree indexes. That is acceptable at assessment scale (NFR-04 target: 10k rows). A FULLTEXT index is the documented upgrade path (see Risks).
+
+**Search and collation.** All searchable columns use `utf8mb4_0900_ai_ci`, so `LIKE` matching is case- and accent-insensitive. `CONCAT` of two columns with the same collation keeps that collation. User input is escaped with an explicit `ESCAPE '!'` clause (`!`, `%`, `_` escaped) rather than MySQL's default backslash, which behaves differently under `NO_BACKSLASH_ESCAPES` (API_SPECIFICATION §5.2.1).
+
+## 4. Referential behaviour
+
+| Action | Behaviour | Enforced by |
+|---|---|---|
+| Delete an employee | **Hard delete** of the row. Nothing references `employees`, so there is no cascade. | `DELETE` statement |
+| Delete a department with employees | **Refused.** The API returns `409 DEPARTMENT_HAS_EMPLOYEES`. | Use case check (friendly error) **and** FK `ON DELETE RESTRICT` (backstop) |
+| Delete an empty department | Allowed | — |
+| Change `departments.id` | Cascades to `employees.department_id` (never done by the app; defensive) | FK `ON UPDATE CASCADE` |
+| Insert or update an employee with an unknown department | Refused (`422` from validation; FK error as backstop) | Form Request `exists` + FK |
+| Duplicate email or code | Refused (`422` from validation; unique violation mapped to `409` on a race) | Form Request `unique` + UNIQUE index |
+
+`ON DELETE CASCADE` was rejected because deleting a department would silently erase employee records. `SET NULL` was rejected because every employee must have a department (A4).
+
+## 5. Migrations
+
+Order, each with a working `down()`:
+
+1. `0001_01_01_000000_create_users_table` (skeleton, trimmed of `password_reset_tokens`; keeps `sessions`)
+2. `0001_01_01_000001_create_cache_table` (skeleton)
+3. `…_create_personal_access_tokens_table` (Sanctum `install:api`)
+4. `…_create_departments_table`
+5. `…_create_employees_table` (FK to departments, so it is created after them and dropped before them)
+
+Rules:
+- Every migration must pass `migrate` → `migrate:rollback` → `migrate` in CI (a migration round-trip test).
+- No data changes inside schema migrations.
+- Schema changes after merge get a new migration. Merged migrations are never edited.
+
+## 6. Normalisation notes
+
+- **3NF**: department attributes live only in `departments`. Employee rows reference them by key.
+- `designation` stays free text. There is no requirement to manage designations, and a lookup table would be premature (it can be extracted later without breaking the API).
+- `full_name` is not stored. It is composed in the Resource.
+
+## 7. Seed data
+
+`DatabaseSeeder` runs:
+
+| Seeder | Content |
+|---|---|
+| `AdminUserSeeder` | One administrator from `SEED_ADMIN_NAME`, `SEED_ADMIN_EMAIL`, `SEED_ADMIN_PASSWORD`. It **refuses to run in `production`** unless the env vars are set and the password is not the example default. |
+| `DepartmentSeeder` | 8 departments: Engineering, Product, Design, Sales, Marketing, Human Resources, Finance, Operations (with descriptions). |
+| `EmployeeSeeder` | ~60 realistic employees from factories, distributed across departments, ~80% active. Joining dates are spread over 0–12 years. |
+| `BoundaryEmployeeSeeder` | Demo boundary cases computed **relative to the seeding day** (via the `Clock`), so the demo is correct whenever it is seeded: exactly 5 years, 5 years + 1 day, 5 years − 1 day, 6 years, 4 years (active); 8 years and 2 years (inactive); plus a fixed 29 February joiner (`2020-02-29`). |
+
+Factories (`DepartmentModelFactory`, `EmployeeModelFactory`) are also used by tests with explicit dates.
+
+## 8. Test database
+
+Feature and repository tests run on a dedicated **MySQL** schema `zylu_ems_testing`, not SQLite, so ENUM, FK, collation and unique behaviour match production. `RefreshDatabase` wraps each test in a transaction.
+
+**Setup gate (C7):** neither `zylu_ems` nor `zylu_ems_testing` (nor the `zylu` user) exists yet. They are created in M1 only after explicit human approval of the exact SQL. MySQL server configuration is never modified.
+
+## 9. Date and time storage
+
+- `joining_date` is `DATE`: a pure calendar date with no timezone (C5).
+- `created_at` and `updated_at` are stored in **UTC**. The connection timezone is forced to `+00:00`, because the local MySQL system timezone is IST.
+- No query uses `CURDATE()` or `NOW()`. The business date comes from the request-scoped `BusinessDate` (backed by the PHP `Clock`) and is passed in as a bound parameter: the highlighted cutoff (ADR-002 §3, §5).
+- The highlighted predicate (`status = 'active' AND joining_date < :cutoff`) is proven equal to the domain policy by a MySQL-backed equivalence test over ~5,800 rows, active and inactive, across leap, non-leap and century dates (ADR-002 §6, TESTING_STRATEGY §5.3).
