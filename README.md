@@ -44,7 +44,7 @@ docs/      PRD, requirements, API, database, architecture, security, platform, t
 _Summary diagram and link to [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). TBD (M11)._
 
 ## 5. Prerequisites
-PHP ≥ 8.3 (8.6 verified), Composer 2, MySQL 8+, Flutter 3.47+, Android SDK, Chrome, and Xcode for iOS. Details: [docs/PLATFORM_CONFIGURATION.md](docs/PLATFORM_CONFIGURATION.md).
+PHP **≥ 8.4.1, < 9** (8.6 verified; `composer.json` requires `^8.4.1` because the locked Symfony 8 runtime packages and PHPUnit 13 need PHP 8.4.1+, even though Laravel 13 itself allows 8.3), Composer 2, MySQL 8+, Flutter 3.47+, Android SDK, Chrome, and Xcode for iOS. Details: [docs/PLATFORM_CONFIGURATION.md](docs/PLATFORM_CONFIGURATION.md).
 
 ## 6. Backend setup
 

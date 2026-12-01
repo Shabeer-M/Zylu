@@ -11,7 +11,7 @@ Checked with `php -v`, `php -m`, `composer --version`, `flutter --version`, `flu
 
 | Tool | Installed | Requirement | Status |
 |---|---|---|---|
-| PHP | **8.6.0** (Homebrew, NTS) | Laravel 13: `^8.3` | ✅ Laravel 13.x CI includes PHP 8.6 (with PHPUnit 13.3) |
+| PHP | **8.6.0** (Homebrew, NTS) | Project: **`^8.4.1`** (Laravel 13 alone allows `^8.3`; see §1.4) | ✅ Laravel 13.x CI includes PHP 8.6 (with PHPUnit 13.3) |
 | PHP extensions | bcmath, ctype, curl, fileinfo, intl, mbstring, openssl, pdo_mysql, tokenizer, xml (+ sqlite) | Laravel 13 + MySQL | ✅ |
 | Composer | **2.11.3** | 2.x | ✅ |
 | MySQL server | **26.10.0**, running on `127.0.0.1:3306` (brew service), InnoDB, `utf8mb4_0900_ai_ci`, system time zone IST | Laravel MySQL driver | ✅ running. ⚠ newer than the versions Laravel documents (see §1.2). |
@@ -101,6 +101,15 @@ All other skeleton constraints are kept as shipped.
 **Fallback:** if M1's test run shows a PHPUnit-13-specific failure, revert to the skeleton's `^12.5.12` (verified resolvable above), record the exact error in `AI_DEVELOPMENT_LOG.md`, and update this record.
 
 **Flutter test stack:** a `flutter pub get --dry-run` in a scratch directory with the planned `pubspec.yaml` resolved without conflicts against Flutter 3.47.9 / Dart 3.13.7: `bloc_test 10.0.1`, `mocktail 1.0.5`, `bloc 9.2.2`, `flutter_bloc 9.1.2`, `flutter_lints 6.0.0` (`lints 6.1.0`), plus the runtime packages in §1.1. Pub reported 7 transitive packages held below their latest versions by SDK pins. This is normal and not a conflict.
+
+
+### 1.4 Effective minimum PHP version (PR #1 review, finding M3)
+
+`laravel/framework` 13.x declares `php ^8.3`, but the dependency set actually locked in `backend/composer.lock` needs more:
+- **Runtime:** Laravel 13 resolves to the **Symfony 8.2** components (`symfony/http-kernel`, `http-foundation`, `console`, `error-handler`, `finder`, `mailer`, `clock`, …). These declare `php >=8.4.1`.
+- **Development:** PHPUnit 13.4 declares `php >=8.4.1`.
+
+`composer install` from the lock file therefore fails on PHP 8.3 and on 8.4.0. `backend/composer.json` declares **`"php": "^8.4.1"`** (≥ 8.4.1, < 9) so the requirement is explicit and Composer reports it clearly. Only the lock's `content-hash` and `platform.php` fields changed; no package version changed (`composer update --lock`: "Nothing to modify in lock file").
 
 ## 2. Backend environment
 
