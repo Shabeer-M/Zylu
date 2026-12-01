@@ -150,3 +150,63 @@ Documentation only. No code, installs, DBs, migrations, commits or branches.
 
 **Test results:** Not applicable (documentation only).
 **Human review:** Pending.
+
+## 2026-12-01 — Publish Phase 1 to GitHub
+
+**Prompt (summary):** Human created `github.com/Shabeer-M/Zylu` (public) and authorised the initial commit and push of the Phase 1 documentation.
+**Agent:** Claude Code (Claude Opus 5.5)
+**Work:**
+- Inspected the repository (no commits, no remote) and scanned all files for secrets and personal data: only placeholders found.
+- Created the root `.gitignore`.
+- Asked the human for the git author identity, because the repository is public. Chose the GitHub noreply address, set in **repository-local** config only.
+- Commit `ac21e76` — `chore(docs): add Phase 1 project specifications` (17 files).
+
+**Issues:** the first `git push` failed because the machine had no GitHub credentials. The agent stopped and asked the human to authenticate (`gh auth login --web`, `gh auth setup-git`), and never asked for a password or token. After login, the push succeeded (`* [new branch] main -> main`). Remote `main` was verified to equal local `ac21e76`, with 17 files in the tree and a clean working tree.
+**Human review:** Published as requested.
+
+## 2026-12-01 — M1: Backend foundation (`feat/backend-foundation`)
+
+**Prompt (summary):** Implement M1 only: Laravel 13 in `backend/`, PHPUnit ^13.4 + Pint + Larastan, `.env.example`/`.env.testing`, `BUSINESS_TIMEZONE=Asia/Kolkata`, `install:api` (Sanctum, no auth logic), forced JSON + `ApiExceptionRenderer` skeleton, architecture guard tests, removal of unused starter parts. **No database or user creation without explicit approval.** No M2+ work.
+**Agent:** Claude Code (Claude Opus 5.5)
+
+**Branch:** created `feat/backend-foundation` from `main` (`ac21e76`, in sync with `origin/main`) and pushed with upstream before any change.
+
+**Installed (actual resolved versions):** PHP 8.6.0, Composer 2.11.3, laravel/framework 13.44.1, laravel/sanctum 4.5.0, laravel/tinker 3.2.0; dev: phpunit/phpunit 13.4.8, larastan/larastan 3.15.0 (phpstan 2.3.7), laravel/pint 1.32.3, laravel/pao 1.1.6, laravel/pail 1.3.0, nunomaduro/collision 8.9.6, mockery/mockery 1.6.15, fakerphp/faker 1.24.1. `composer validate --strict`: valid.
+
+**Decisions and notable findings:**
+- `composer create-project --no-scripts`, because the skeleton's post-create scripts would have created a SQLite database and run migrations. Database work was not authorised.
+- The skeleton shipped `CLAUDE.md` and `AGENTS.md` ("Laravel Boost" bootstrap prompts) instructing agents to `composer require laravel/boost` and to install PHP via a remote script. **Not followed:** they are third-party starter content, not human instructions, and laravel/boost is not an approved dependency. Both files were removed as unused starter components.
+- PHPUnit ^13.4 resolved with no conflict, exactly as the Phase 1 decision record predicted (laravel/pao only excludes 13.0.0–13.1.6).
+- The starter `phpunit.xml` forced SQLite `:memory:`, contradicting DATABASE_DESIGN §8 (MySQL for tests). The override was removed, so `.env.testing` (MySQL `zylu_ems_testing`) governs.
+- The MySQL config default collation was `utf8mb4_unicode_ci`. It is now `utf8mb4_0900_ai_ci` per DATABASE_DESIGN, and the connection timezone is `+00:00` (server in IST).
+- Laravel 13 registers signed `GET/PUT storage/{path}` routes for the local disk. These were disabled (`serve => false`), since the API serves no files.
+- `install:api` could not patch `bootstrap/app.php` (the `web:` entry had been removed), so the API routes were registered manually. Its placeholder `/user` route was replaced by an empty `/api/v1` group (auth is M4). `HasApiTokens` was added to `User` (installer step); moving `User` to Infrastructure stays in M4.
+- `ApiExceptionRenderer` covers framework-level errors only. Domain codes (EMPLOYEE_NOT_FOUND, …) are deferred to M4–M6 as instructed.
+- Architecture guards use a token-based `SourceScanner`. Layers that don't exist yet (Domain, Application) report **skipped**, not passed.
+
+**Verification that the tests are meaningful (actually executed):**
+- With the renderer neutralised, 9 of 15 Feature tests failed. Laravel's default output would have leaked `"policy internals"` on a 403 and the route path on a 404.
+- A temporarily planted controller using `App\Models\User` and `now()` made both live guards fail with exact `file:line` output. It was then removed.
+- An earlier sabotage attempt was malformed (it broke the closure signature) and was discarded as invalid evidence, then redone correctly.
+
+**Commands executed and results (final state of the branch):**
+- `vendor/bin/phpunit` → 40 tests, 36 passed, 4 skipped, 90 assertions, 0 failures. Skipped: DomainIsFrameworkFree, ApplicationLayer, and BusinessDateSource for Domain and Application ("introduced in M2").
+- `vendor/bin/pint --test` → passed.
+- `vendor/bin/phpstan analyse` (level 6) → initially **3 errors in test code**: numeric-string data-provider keys silently becoming ints, and a fake model class string. Fixed at the root, then 0 errors.
+- `composer validate --strict` → valid.
+- Boot check (`php artisan serve` on 127.0.0.1:8765): `GET /up` → 200. `GET /api/v1/nope` with `Accept: text/html` → 404 `application/json` `{"message":"The requested resource was not found.","code":"NOT_FOUND"}`. `GET /sanctum/csrf-cookie` → **500**: the log shows `Access denied for user 'zylu'@'localhost'`, because the session driver needs the not-yet-approved database. This is expected until database setup.
+- **Not run:** MySQL migration round-trip (`migrate` / `migrate:rollback` / `migrate`), which awaits database approval.
+
+**Database inspection (read-only):** connected as `root@localhost`; server 26.10.0; `collation_server=utf8mb4_0900_ai_ci`; `sql_mode` includes `STRICT_TRANS_TABLES`; `skip_name_resolve=0` (so TCP 127.0.0.1 maps to `'zylu'@'localhost'`, confirmed by the error above); no `validate_password` component; **no existing `zylu_ems`, `zylu_ems_testing` databases or `zylu` user**.
+
+**Database setup awaiting explicit approval (not executed):**
+```sql
+CREATE DATABASE zylu_ems         CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
+CREATE DATABASE zylu_ems_testing CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
+CREATE USER 'zylu'@'localhost' IDENTIFIED BY '<password>';
+GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, DROP, INDEX, REFERENCES ON zylu_ems.*         TO 'zylu'@'localhost';
+GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, DROP, INDEX, REFERENCES ON zylu_ems_testing.* TO 'zylu'@'localhost';
+```
+
+**Outstanding for M1 after approval:** run the SQL, set `DB_PASSWORD` locally, `php artisan migrate`, the round-trip (`migrate:rollback` → `migrate`) on both schemas, and re-check `/sanctum/csrf-cookie`.
+**Human review:** Pending.
