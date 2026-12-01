@@ -195,11 +195,11 @@ Documentation only. No code, installs, DBs, migrations, commits or branches.
 - `vendor/bin/phpstan analyse` (level 6) → initially **3 errors in test code**: numeric-string data-provider keys silently becoming ints, and a fake model class string. Fixed at the root, then 0 errors.
 - `composer validate --strict` → valid.
 - Boot check (`php artisan serve` on 127.0.0.1:8765): `GET /up` → 200. `GET /api/v1/nope` with `Accept: text/html` → 404 `application/json` `{"message":"The requested resource was not found.","code":"NOT_FOUND"}`. `GET /sanctum/csrf-cookie` → **500**: the log shows `Access denied for user 'zylu'@'localhost'`, because the session driver needs the not-yet-approved database. This is expected until database setup.
-- **Not run:** MySQL migration round-trip (`migrate` / `migrate:rollback` / `migrate`), which awaits database approval.
+- **Not run at the time of this entry:** the MySQL migration round-trip. It was completed after approval; see "M1: database setup and verification" below.
 
 **Database inspection (read-only):** connected as `root@localhost`; server 26.10.0; `collation_server=utf8mb4_0900_ai_ci`; `sql_mode` includes `STRICT_TRANS_TABLES`; `skip_name_resolve=0` (so TCP 127.0.0.1 maps to `'zylu'@'localhost'`, confirmed by the error above); no `validate_password` component; **no existing `zylu_ems`, `zylu_ems_testing` databases or `zylu` user**.
 
-**Database setup awaiting explicit approval (not executed):**
+**Database setup SQL proposed for approval** (approved and executed later; see the next entry):
 ```sql
 CREATE DATABASE zylu_ems         CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
 CREATE DATABASE zylu_ems_testing CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
@@ -208,5 +208,31 @@ GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, DROP, INDEX, REFERENCES ON 
 GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, DROP, INDEX, REFERENCES ON zylu_ems_testing.* TO 'zylu'@'localhost';
 ```
 
-**Outstanding for M1 after approval:** run the SQL, set `DB_PASSWORD` locally, `php artisan migrate`, the round-trip (`migrate:rollback` → `migrate`) on both schemas, and re-check `/sanctum/csrf-cookie`.
-**Human review:** Pending.
+**Follow-up:** completed in the next entry (database created, round-trips passed, `/sanctum/csrf-cookie` returns 204).
+**Human review:** Database setup SQL approved by the human (see next entry).
+
+## 2026-12-01 — M1: database setup and verification
+
+**Prompt (summary):** Human explicitly approved the proposed SQL and asked for a cryptographically secure password stored only in the git-ignored `backend/.env` (never printed, logged or committed), a migration round-trip on both databases, and verification of `/sanctum/csrf-cookie`. No M2.
+**Agent:** Claude Code (Claude Opus 5.5)
+
+**Execution:**
+- Re-checked for conflicts (none) and confirmed `backend/.env` is git-ignored and untracked before writing.
+- A scratch script generated the password with Python `secrets` (256 bits) and passed the approved SQL to `mysql` via **stdin**, so the password never appeared in arguments, the process list or output. It wrote `DB_PASSWORD` into `backend/.env` only after MySQL succeeded. **The password is not recorded here or anywhere in Git.**
+
+**Database creation:** `zylu_ems` and `zylu_ems_testing` were created with `utf8mb4` / `utf8mb4_0900_ai_ci`. The user `zylu@localhost` (`caching_sha2_password`) has `GRANT USAGE ON *.*` (no global privileges) plus `SELECT, INSERT, UPDATE, DELETE, CREATE, DROP, REFERENCES, INDEX, ALTER` on each of the two databases only. No other users, privileges or server settings were changed.
+
+**Migration round-trip (both databases independently; `zylu_ems_testing` via `--env=testing` with `DB_PASSWORD` exported in the shell):**
+- `db:show` reported the connection as `mysql`, host `127.0.0.1`, user `zylu`, with the expected database name and 0 tables.
+- `migrate` ran 3 migrations, all DONE. Tables: `cache, cache_locks, migrations, personal_access_tokens, sessions, users`.
+- `migrate:rollback` rolled back 3, all DONE. `migrate:status` showed all Pending, and only `migrations` remained.
+- `migrate` again ran 3, all DONE. Final `migrate:status` showed 3 Ran, with the same 6 tables.
+- Final schema: all tables are InnoDB with `utf8mb4_0900_ai_ci`, and `personal_access_tokens` has indexes on `token` and `expires_at`.
+- Live session check through the app: `zylu_ems` / `zylu@localhost` / `time_zone +00:00` / `utf8mb4_0900_ai_ci`; under the testing env, `zylu_ems_testing` / `+00:00`. Migrating the testing database left `zylu_ems` unchanged.
+
+**Sanctum CSRF endpoint:** `GET /sanctum/csrf-cookie` returned **HTTP 204** (previously 500 because the database was missing). `XSRF-TOKEN` is readable by JS with `samesite=lax`. `zylu-ems-session` is `httponly` with `samesite=lax`. Both are host-only (no `Domain`), have no `Secure` flag (HTTP in development) and `Max-Age=7200`. One row was written to `zylu_ems.sessions`. No code changes were needed.
+
+**Checks after setup:** PHPUnit 40 tests (36 passed, 4 skipped M2 guards); Pint passed; Larastan level 6 at 0 errors; `composer validate --strict` valid; boot OK (Laravel 13.44.1, PHP 8.6.0).
+**Git safety:** the password appeared in 0 tracked files and 0 commits across all history (checked by value, without printing it).
+**Notes:** M1 tests do not use the database. From M3, database tests need `DB_PASSWORD` exported in the shell, because the committed `.env.testing` holds no secret.
+**Human review:** Database setup approved and executed. Documentation updated before PR review.

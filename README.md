@@ -1,6 +1,6 @@
 # Zylu Employee Management System
 
-> **Status:** Phase 1 specification approved and published. **M1 (backend foundation)** is in progress on `feat/backend-foundation`. Sections marked _TBD (Mx)_ are completed in the named milestone.
+> **Status:** Phase 1 specification approved and published. **M1 (backend foundation)** is complete on `feat/backend-foundation`, including MySQL setup and verification, and is awaiting PR review. Sections marked _TBD (Mx)_ are completed in the named milestone.
 
 A Flutter (Android, iOS, Web) + Laravel 13 + MySQL employee directory. **Active employees with more than five calendar years of service are highlighted in green**, with an accessible "More than 5 years" badge. The backend owns the rule. See [ADR-002](docs/adr/ADR-002-employee-highlighting-rule.md).
 
@@ -68,7 +68,14 @@ Key `.env` settings (full template: `backend/.env.example`; rationale: [PLATFORM
 | `SESSION_DRIVER` / `CACHE_STORE` | `database` / `database` | Sanctum SPA sessions and rate limiting without Redis. |
 | `QUEUE_CONNECTION` | `sync` | No queued work (no job tables). |
 
-**Database setup is pending approval (M1 gate).** The databases `zylu_ems` and `zylu_ems_testing` and the MySQL user `zylu` do not exist yet. Until they are created and migrated, anything that touches the database fails. That includes `/sanctum/csrf-cookie`, which needs the session table. The exact SQL awaiting approval is recorded in `AI_DEVELOPMENT_LOG.md` (M1 entry). After approval:
+**Database status (M1, verified 2026-12-01).**
+- Two local MySQL databases exist: `zylu_ems` (application) and `zylu_ems_testing` (automated tests). Both use `utf8mb4` / `utf8mb4_0900_ai_ci`.
+- The application connects as the local MySQL user `zylu@localhost`. It holds only data and schema privileges on these two databases and no global privileges.
+- Both databases passed a migration round-trip (`migrate` → `migrate:rollback` → `migrate`) and hold `users`, `sessions`, `cache`, `cache_locks`, `personal_access_tokens` and `migrations`.
+- Sanctum's `GET /sanctum/csrf-cookie` was verified: **HTTP 204**, an `XSRF-TOKEN` cookie readable by the web client, and an `HttpOnly` session cookie stored in the `sessions` table.
+- `backend/.env` holds the **local credentials** (`DB_PASSWORD`) and is **git-ignored**. Never commit it.
+
+To set up a new machine, create the same databases and user with your own password (SQL in the M1 entry of `AI_DEVELOPMENT_LOG.md`), put that password in `backend/.env`, then run:
 
 ```bash
 php artisan migrate              # users, sessions, cache, personal_access_tokens
@@ -125,7 +132,7 @@ composer validate --strict
 ```
 
 - The M1 tests need **no database**.
-- Tests use `.env.testing`, with MySQL `zylu_ems_testing` and never SQLite. Its `DB_PASSWORD` is deliberately not committed: export `DB_PASSWORD` in your shell once database tests exist (M3).
+- Tests use `.env.testing`, which points at MySQL `zylu_ems_testing` and never SQLite. The committed `.env.testing` deliberately contains **no password**, so **database tests require `DB_PASSWORD` to be exported in the shell**. The M1 tests do not touch the database. From M3 onward, run for example `export DB_PASSWORD="$(sed -n 's/^DB_PASSWORD=//p' .env)"` before `vendor/bin/phpunit`. A variable already in the environment takes precedence over `.env.testing`.
 - Architecture guards for layers that do not exist yet (Domain, Application) report **skipped** with the milestone that introduces them.
 - In agent environments, `laravel/pao` prints PHPUnit results as compact JSON. In a normal terminal, output is the standard PHPUnit format.
 
