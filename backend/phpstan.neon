@@ -1,0 +1,18 @@
+includes:
+    - vendor/larastan/larastan/extension.neon
+
+parameters:
+    # Level agreed in docs/TESTING_STRATEGY.md §7.
+    level: 6
+
+    paths:
+        - app/
+        - bootstrap/app.php
+        - config/
+        - database/
+        - routes/
+        - tests/
+
+    excludePaths:
+        # Deliberately non-compliant files used to prove the architecture guards detect violations.
+        - tests/Architecture/Fixtures/*

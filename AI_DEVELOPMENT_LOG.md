@@ -150,3 +150,129 @@ Documentation only. No code, installs, DBs, migrations, commits or branches.
 
 **Test results:** Not applicable (documentation only).
 **Human review:** Pending.
+
+## 2026-12-01 — Publish Phase 1 to GitHub
+
+**Prompt (summary):** Human created `github.com/Shabeer-M/Zylu` (public) and authorised the initial commit and push of the Phase 1 documentation.
+**Agent:** Claude Code (Claude Opus 5.5)
+**Work:**
+- Inspected the repository (no commits, no remote) and scanned all files for secrets and personal data: only placeholders found.
+- Created the root `.gitignore`.
+- Asked the human for the git author identity, because the repository is public. Chose the GitHub noreply address, set in **repository-local** config only.
+- Commit `ac21e76` — `chore(docs): add Phase 1 project specifications` (17 files).
+
+**Issues:** the first `git push` failed because the machine had no GitHub credentials. The agent stopped and asked the human to authenticate (`gh auth login --web`, `gh auth setup-git`), and never asked for a password or token. After login, the push succeeded (`* [new branch] main -> main`). Remote `main` was verified to equal local `ac21e76`, with 17 files in the tree and a clean working tree.
+**Human review:** Published as requested.
+
+## 2026-12-01 — M1: Backend foundation (`feat/backend-foundation`)
+
+**Prompt (summary):** Implement M1 only: Laravel 13 in `backend/`, PHPUnit ^13.4 + Pint + Larastan, `.env.example`/`.env.testing`, `BUSINESS_TIMEZONE=Asia/Kolkata`, `install:api` (Sanctum, no auth logic), forced JSON + `ApiExceptionRenderer` skeleton, architecture guard tests, removal of unused starter parts. **No database or user creation without explicit approval.** No M2+ work.
+**Agent:** Claude Code (Claude Opus 5.5)
+
+**Branch:** created `feat/backend-foundation` from `main` (`ac21e76`, in sync with `origin/main`) and pushed with upstream before any change.
+
+**Installed (actual resolved versions):** PHP 8.6.0, Composer 2.11.3, laravel/framework 13.44.1, laravel/sanctum 4.5.0, laravel/tinker 3.2.0; dev: phpunit/phpunit 13.4.8, larastan/larastan 3.15.0 (phpstan 2.3.7), laravel/pint 1.32.3, laravel/pao 1.1.6, laravel/pail 1.3.0, nunomaduro/collision 8.9.6, mockery/mockery 1.6.15, fakerphp/faker 1.24.1. `composer validate --strict`: valid.
+
+**Decisions and notable findings:**
+- `composer create-project --no-scripts`, because the skeleton's post-create scripts would have created a SQLite database and run migrations. Database work was not authorised.
+- The skeleton shipped `CLAUDE.md` and `AGENTS.md` ("Laravel Boost" bootstrap prompts) instructing agents to `composer require laravel/boost` and to install PHP via a remote script. **Not followed:** they are third-party starter content, not human instructions, and laravel/boost is not an approved dependency. Both files were removed as unused starter components.
+- PHPUnit ^13.4 resolved with no conflict, exactly as the Phase 1 decision record predicted (laravel/pao only excludes 13.0.0–13.1.6).
+- The starter `phpunit.xml` forced SQLite `:memory:`, contradicting DATABASE_DESIGN §8 (MySQL for tests). The override was removed, so `.env.testing` (MySQL `zylu_ems_testing`) governs.
+- The MySQL config default collation was `utf8mb4_unicode_ci`. It is now `utf8mb4_0900_ai_ci` per DATABASE_DESIGN, and the connection timezone is `+00:00` (server in IST).
+- Laravel 13 registers signed `GET/PUT storage/{path}` routes for the local disk. These were disabled (`serve => false`), since the API serves no files.
+- `install:api` could not patch `bootstrap/app.php` (the `web:` entry had been removed), so the API routes were registered manually. Its placeholder `/user` route was replaced by an empty `/api/v1` group (auth is M4). `HasApiTokens` was added to `User` (installer step); moving `User` to Infrastructure stays in M4.
+- `ApiExceptionRenderer` covers framework-level errors only. Domain codes (EMPLOYEE_NOT_FOUND, …) are deferred to M4–M6 as instructed.
+- Architecture guards use a token-based `SourceScanner`. Layers that don't exist yet (Domain, Application) report **skipped**, not passed.
+
+**Verification that the tests are meaningful (actually executed):**
+- With the renderer neutralised, 9 of 15 Feature tests failed. Laravel's default output would have leaked `"policy internals"` on a 403 and the route path on a 404.
+- A temporarily planted controller using `App\Models\User` and `now()` made both live guards fail with exact `file:line` output. It was then removed.
+- An earlier sabotage attempt was malformed (it broke the closure signature) and was discarded as invalid evidence, then redone correctly.
+
+**Commands executed and results (final state of the branch):**
+- `vendor/bin/phpunit` → 40 tests, 36 passed, 4 skipped, 90 assertions, 0 failures. Skipped: DomainIsFrameworkFree, ApplicationLayer, and BusinessDateSource for Domain and Application ("introduced in M2").
+- `vendor/bin/pint --test` → passed.
+- `vendor/bin/phpstan analyse` (level 6) → initially **3 errors in test code**: numeric-string data-provider keys silently becoming ints, and a fake model class string. Fixed at the root, then 0 errors.
+- `composer validate --strict` → valid.
+- Boot check (`php artisan serve` on 127.0.0.1:8765): `GET /up` → 200. `GET /api/v1/nope` with `Accept: text/html` → 404 `application/json` `{"message":"The requested resource was not found.","code":"NOT_FOUND"}`. `GET /sanctum/csrf-cookie` → **500**: the log shows `Access denied for user 'zylu'@'localhost'`, because the session driver needs the not-yet-approved database. This is expected until database setup.
+- **Not run at the time of this entry:** the MySQL migration round-trip. It was completed after approval; see "M1: database setup and verification" below.
+
+**Database inspection (read-only):** connected as `root@localhost`; server 26.10.0; `collation_server=utf8mb4_0900_ai_ci`; `sql_mode` includes `STRICT_TRANS_TABLES`; `skip_name_resolve=0` (so TCP 127.0.0.1 maps to `'zylu'@'localhost'`, confirmed by the error above); no `validate_password` component; **no existing `zylu_ems`, `zylu_ems_testing` databases or `zylu` user**.
+
+**Database setup SQL proposed for approval** (approved and executed later; see the next entry):
+```sql
+CREATE DATABASE zylu_ems         CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
+CREATE DATABASE zylu_ems_testing CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
+CREATE USER 'zylu'@'localhost' IDENTIFIED BY '<password>';
+GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, DROP, INDEX, REFERENCES ON zylu_ems.*         TO 'zylu'@'localhost';
+GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, DROP, INDEX, REFERENCES ON zylu_ems_testing.* TO 'zylu'@'localhost';
+```
+
+**Follow-up:** completed in the next entry (database created, round-trips passed, `/sanctum/csrf-cookie` returns 204).
+**Human review:** Database setup SQL approved by the human (see next entry).
+
+## 2026-12-01 — M1: database setup and verification
+
+**Prompt (summary):** Human explicitly approved the proposed SQL and asked for a cryptographically secure password stored only in the git-ignored `backend/.env` (never printed, logged or committed), a migration round-trip on both databases, and verification of `/sanctum/csrf-cookie`. No M2.
+**Agent:** Claude Code (Claude Opus 5.5)
+
+**Execution:**
+- Re-checked for conflicts (none) and confirmed `backend/.env` is git-ignored and untracked before writing.
+- A scratch script generated the password with Python `secrets` (256 bits) and passed the approved SQL to `mysql` via **stdin**, so the password never appeared in arguments, the process list or output. It wrote `DB_PASSWORD` into `backend/.env` only after MySQL succeeded. **The password is not recorded here or anywhere in Git.**
+
+**Database creation:** `zylu_ems` and `zylu_ems_testing` were created with `utf8mb4` / `utf8mb4_0900_ai_ci`. The user `zylu@localhost` (`caching_sha2_password`) has `GRANT USAGE ON *.*` (no global privileges) plus `SELECT, INSERT, UPDATE, DELETE, CREATE, DROP, REFERENCES, INDEX, ALTER` on each of the two databases only. No other users, privileges or server settings were changed.
+
+**Migration round-trip (both databases independently; `zylu_ems_testing` via `--env=testing` with `DB_PASSWORD` exported in the shell):**
+- `db:show` reported the connection as `mysql`, host `127.0.0.1`, user `zylu`, with the expected database name and 0 tables.
+- `migrate` ran 3 migrations, all DONE. Tables: `cache, cache_locks, migrations, personal_access_tokens, sessions, users`.
+- `migrate:rollback` rolled back 3, all DONE. `migrate:status` showed all Pending, and only `migrations` remained.
+- `migrate` again ran 3, all DONE. Final `migrate:status` showed 3 Ran, with the same 6 tables.
+- Final schema: all tables are InnoDB with `utf8mb4_0900_ai_ci`, and `personal_access_tokens` has indexes on `token` and `expires_at`.
+- Live session check through the app: `zylu_ems` / `zylu@localhost` / `time_zone +00:00` / `utf8mb4_0900_ai_ci`; under the testing env, `zylu_ems_testing` / `+00:00`. Migrating the testing database left `zylu_ems` unchanged.
+
+**Sanctum CSRF endpoint:** `GET /sanctum/csrf-cookie` returned **HTTP 204** (previously 500 because the database was missing). `XSRF-TOKEN` is readable by JS with `samesite=lax`. `zylu-ems-session` is `httponly` with `samesite=lax`. Both are host-only (no `Domain`), have no `Secure` flag (HTTP in development) and `Max-Age=7200`. One row was written to `zylu_ems.sessions`. No code changes were needed.
+
+**Checks after setup:** PHPUnit 40 tests (36 passed, 4 skipped M2 guards); Pint passed; Larastan level 6 at 0 errors; `composer validate --strict` valid; boot OK (Laravel 13.44.1, PHP 8.6.0).
+**Git safety:** the password appeared in 0 tracked files and 0 commits across all history (checked by value, without printing it).
+**Notes:** M1 tests do not use the database. From M3, database tests need `DB_PASSWORD` exported in the shell, because the committed `.env.testing` holds no secret.
+**Human review:** Database setup approved and executed. Documentation updated before PR review.
+
+## 2026-12-01 — PR #1: self-review and correction of four Medium findings
+
+**Review:** At the human's request the agent reviewed PR #1 (its own work), disclosing that it was not independent and backing every finding with an executed check. **No Critical or High findings.** Four Medium findings; recommendation REQUEST CHANGES; ten Low findings deferred.
+**Prompt (summary):** Fix the four Medium findings on `feat/backend-foundation` only. Use the existing database setup without modifying `zylu_ems`. No M2, no merge, no Low findings unless needed.
+**Agent:** Claude Code (Claude Opus 5.5)
+
+**Baseline:** snapshot of `zylu_ems` (tables, row counts, `CHECKSUM TABLE ... EXTENDED`) before any change.
+
+**M3, PHP constraint (`edfb6f6`):**
+- `composer.json` `"php": "^8.3"` → `"^8.4.1"`. The locked Symfony 8.2 runtime components and PHPUnit 13.4 require PHP ≥ 8.4.1.
+- `composer update --lock` reported "Nothing to modify in lock file": only `content-hash` and `platform.php` changed.
+- README and PLATFORM_CONFIGURATION §1/§1.4 explain why.
+
+**M1, test database safety (`60f931a`):**
+- **Key finding:** `<env name="DB_DATABASE" force="true">` alone did **not** stop an exported `DB_DATABASE=zylu_ems`. Laravel reads `$_SERVER` first and PHPUnit's `<env>` doesn't overwrite it. Adding `<server ... force="true">` fixed it (verified for `DB_DATABASE`, `DB_CONNECTION` and both together).
+- `TestingDatabaseGuard`, called in `Tests\TestCase::setUpTraits()` before Laravel boots the database traits, requires mysql/mysql/`zylu_ems_testing` and uncached configuration. It reads configuration only and never connects.
+- **Tests:** unit tests for the rule; in-process checks of the effective connection and actual `SELECT DATABASE()`; PHPUnit **subprocess** tests:
+  - hostile exports still resolve to `zylu_ems_testing`, with configuration asserted before connecting;
+  - a `RefreshDatabase` probe with a non-existent unsafe database aborts with the guard message and never reaches "Unknown database".
+- **Sabotage checks:** removing the `<server>` forcing, or the guard call, made the matching test fail. Files were restored byte-for-byte.
+
+**M4, seeded login (`799128a`):** `DatabaseSeeder` no longer creates `test@example.com` / factory password. A comment points to the environment-driven admin seeder; none was implemented early. `DatabaseSeederTest` seeds `zylu_ems_testing` in a rolled-back transaction and asserts no users. `db:seed --env=testing` left users at 0 → 0.
+
+**M2, architecture guards (`624fcc0`):**
+- Domain and Application rules now also forbid Laravel's 47 facade aliases, read from `Facade::defaultAliases()`. None collides with a PHP built-in.
+- `SourceScanner` detects all listed clock functions, relative or no-argument date construction (including `new X` without parentheses), Carbon `parse`/`make`/`create()`/`createFrom*`, `createFromFormat` without `!`/`|`, and SQL clock functions in strings. Absolute ISO dates and `@timestamps` stay allowed.
+- **Fixtures:** 24 annotated violations, an allowed-construction fixture, and a fully-qualified-alias fixture. Limitations are documented.
+- **Proof:** the original review probe is now fully detected, and with the old scanner and rules swapped back in, the three new detection tests fail.
+- One style fix applied by Pint (an imported class in a docblock).
+
+**Results (final state):**
+- PHPUnit: 58 tests. 54 passed and 4 skipped (M2 layer guards) with `DB_PASSWORD` exported; 52 passed and 6 skipped without it. Same result with hostile `DB_DATABASE=zylu_ems DB_CONNECTION=sqlite` exports.
+- Pint passed; Larastan level 6 at 0 errors; `composer validate --strict` valid.
+- Boot: `/up` 200; unknown API route returns the JSON 404. `/sanctum/csrf-cookie` was deliberately not re-run, because it writes a session row into `zylu_ems`.
+
+**Development database:** after all work, the `zylu_ems` snapshot (tables, row counts, extended checksums) is **identical** to the baseline. The probe database `zylu_ems_guard_probe_does_not_exist` was never created.
+**Deferred Low findings:** L1–L10 from the review (skeleton package name and SQLite create-project script; config referencing removed tables; legacy timezone aliases; skip-forever risk; bare `/api` path; 422 message wording; weak non-API assertion; committed test `APP_KEY`; `composer dev` needs Node; deferred `.env.example` keys).
+**Human review:** Pending re-review of PR #1.
+
