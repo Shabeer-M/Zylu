@@ -11,7 +11,7 @@ class ApplicationLayerTest extends LayerTestCase
     #[Test]
     public function application_does_not_depend_on_persistence_http_or_infrastructure(): void
     {
-        $application = $this->requireLayer('app/Application', 'M2');
+        $application = $this->requireLayer('app/Application');
 
         $this->assertNoViolations(
             LayerRules::violations($application, LayerRules::applicationForbidden(), self::basePath()),

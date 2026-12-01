@@ -11,7 +11,7 @@ class DomainIsFrameworkFreeTest extends LayerTestCase
     #[Test]
     public function domain_does_not_depend_on_frameworks_or_outer_layers(): void
     {
-        $domain = $this->requireLayer('app/Domain', 'M2');
+        $domain = $this->requireLayer('app/Domain');
 
         $this->assertNoViolations(
             LayerRules::violations($domain, LayerRules::domainForbidden(), self::basePath()),
