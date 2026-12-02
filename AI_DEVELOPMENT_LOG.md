@@ -325,3 +325,30 @@ GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, DROP, INDEX, REFERENCES ON 
 **Deviations from the ROADMAP M2 row (by the M2 brief's exclusions):** no repository interfaces (repositories excluded; contracts come with M3), no `Department` entity (not needed for highlighting; M3/M5), no not-found/duplicate domain exceptions (M6).
 **Deferred Low findings (unchanged):** L1, L2, L3, L5–L10.
 **Human review:** Pending.
+
+## 2026-12-02 — M2: BusinessDate lifecycle audit and hardening
+
+**Audit (requested before the M2 PR):**
+- From the Laravel 13 source: `Kernel::handle()` dispatches `RequestHandled` after its `try`/`catch`, so the original end-of-request reset worked for successful requests and for rendered 4xx/5xx.
+- A scratch probe (outside the repo, 8 tests) confirmed three leak paths in long-lived processes, none reachable by M2 production code:
+  - **E:** an exception escaping the kernel (`withoutExceptionHandling()`) skips `RequestHandled`.
+  - **F:** a date read before the first request is reused by it.
+  - **G:** a termination callback (run after `RequestHandled`) creates an instance that the next request reuses.
+- Also noted: the old listener closed over the base application, which would be the wrong container under Octane.
+- No concrete defect; hardening recommended.
+
+**Hardening (approved by the human):**
+- New `App\Http\Middleware\ResetBusinessDate`. It takes the container and calls only `forgetInstance(BusinessDate::class)`, so it never resolves the date or reads the clock.
+- Registered with `$middleware->prepend(...)` as the **first global middleware**.
+- The `RequestHandled` listener and `boot()` were removed from `DomainServiceProvider`. The queue worker's own per-job scoped flush is unchanged.
+
+**Tests (written first):**
+- `BusinessDateRequestLifecycleTest` (11 tests): the reset is the first global middleware; sequential requests; escaped exception; rendered 500; rendered 422; several use-case calls in one request (one date, one clock read); no date reused across 4 requests; the reset neither creates the date nor reads the clock (lazy); a pre-request read is discarded; a termination-time instance is discarded; termination callbacks see their own request's date.
+- `ResetBusinessDateTest` (unit, 2 tests).
+- Before the fix: the 3 leak tests, the ordering test and the missing-class unit tests failed.
+
+**Correction during implementation:** my first termination test expected request 2 to see `2026-11-30`. A trace showed termination callbacks run while the request's own instance is still alive, so they reuse that request's date. That's correct and consistent. The old design differed only because `RequestHandled` had already discarded the instance. The test was rewritten for the real contamination path: a request that never read the date, whose termination callback creates the instance, which the next request must discard. A second test asserts termination sees its own request's date.
+
+**Sabotage:** with the middleware registration disabled, 10 of 14 lifecycle and binding tests failed, including every leak case. Restored byte-for-byte.
+**Docs:** ADR-002 §3 implementation note rewritten; README structure updated.
+**Human review:** Pending.

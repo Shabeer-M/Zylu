@@ -105,8 +105,9 @@ backend/
 │   │   └── Employee/                           UseCases/AssessLongServiceStatus, DTOs/LongServiceStatus
 │   ├── Infrastructure/
 │   │   ├── Time/SystemClock.php                current instant → Asia/Kolkata date (the only clock read)
-│   │   └── Providers/DomainServiceProvider.php Clock singleton, BusinessDate scoped (+ reset per request), policy
-│   ├── Http/                                   ApiExceptionRenderer, ForceJsonResponse, ApiErrorResponse (no endpoints yet)
+│   │   └── Providers/DomainServiceProvider.php Clock singleton, BusinessDate scoped, policy singleton
+│   ├── Http/                                   ApiExceptionRenderer, ForceJsonResponse, ApiErrorResponse,
+│   │                                           ResetBusinessDate (first global middleware; no endpoints yet)
 │   ├── Models/User.php                         Sanctum HasApiTokens (moves to Infrastructure in M4)
 │   └── Providers/AppServiceProvider.php        validates BUSINESS_TIMEZONE at boot
 ├── bootstrap/                                  app.php (api routing, exceptions), providers.php (+ DomainServiceProvider)
