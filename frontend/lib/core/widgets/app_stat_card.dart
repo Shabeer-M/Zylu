@@ -49,7 +49,7 @@ class AppStatCard extends StatelessWidget {
                   curve: AppAnimations.emphasized,
                   builder: (context, v, _) => Text('$v', style: AppTypography.stat),
                 ),
-              Text(label, style: AppTypography.caption, maxLines: 1, overflow: TextOverflow.ellipsis),
+              Text(label, style: AppTypography.caption, maxLines: 2, overflow: TextOverflow.ellipsis),
             ]),
           ),
         ]),

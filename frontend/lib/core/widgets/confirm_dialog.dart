@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../theme/app_colors.dart';
+import '../theme/app_radius.dart';
 import '../theme/app_spacing.dart';
 import '../theme/app_typography.dart';
 import 'app_button.dart';
@@ -30,7 +31,7 @@ Future<bool> showConfirmDialog(
             width: double.infinity,
             margin: const EdgeInsets.only(top: AppSpacing.xs, bottom: AppSpacing.md),
             padding: const EdgeInsets.all(AppSpacing.md),
-            decoration: BoxDecoration(color: AppColors.surfaceMuted, borderRadius: BorderRadius.circular(12), border: Border.all(color: AppColors.border)),
+            decoration: BoxDecoration(color: AppColors.surfaceMuted, borderRadius: AppRadius.mdAll, border: Border.all(color: AppColors.border)),
             child: subject,
           ),
         ],

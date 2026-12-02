@@ -84,7 +84,7 @@ class _LoginPageState extends State<LoginPage> {
                                   child: Container(
                                     width: 48,
                                     height: 48,
-                                    decoration: BoxDecoration(color: AppColors.primary, borderRadius: BorderRadius.circular(14)),
+                                    decoration: BoxDecoration(color: AppColors.primary, borderRadius: AppRadius.lgAll),
                                     child: const Icon(Icons.groups_rounded, color: AppColors.textOnPrimary, size: 26),
                                   ),
                                 ),
