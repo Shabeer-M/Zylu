@@ -1,0 +1,801 @@
+openapi: 3.0.3
+info:
+  title: Zylu Employee Management API
+  version: 1.0.0
+  description: |
+    REST API for the Zylu Employee Management System (Laravel 13 + Sanctum), single administrator role.
+
+    **Conventions**
+    - Base path `/api/v1`. JSON only; send `Accept: application/json`.
+    - `joining_date` is a date (`YYYY-MM-DD`). Timestamps are ISO-8601 UTC. "Today" is the business date in `Asia/Kolkata`.
+    - `years_of_service` and `is_highlighted` are **derived by the backend** and never stored. Clients must not recompute them.
+    - Errors use one envelope: `{ "message", "code", "errors"? }`. Branch on `code`, not `message`.
+
+    **Authentication** (two flows, chosen by the request origin; see the `Authentication` tag)
+    - *Mobile (token mode)*: `POST /auth/login` with `device_name` returns a Sanctum bearer token valid for the configured TTL (default 7 days). Send `Authorization: Bearer <token>`. `POST /auth/logout` revokes only that token.
+    - *Web (session mode)*: call `GET /sanctum/csrf-cookie`, then log in with the `X-XSRF-TOKEN` header from a stateful origin. The response contains no token; an HttpOnly session cookie authenticates later calls. State-changing requests need the XSRF header (otherwise `419`).
+    - A stateful web request that also carries a bearer token is refused with `401`.
+
+    There is no registration endpoint. Administrators are provisioned by operators only.
+  license:
+    name: Proprietary
+servers:
+  - url: /api/v1
+    description: Same origin as this documentation (use for "Try it out").
+tags:
+  - name: Authentication
+    description: Login, logout and the current administrator.
+  - name: Employees
+    description: Employee CRUD, search, filters, sorting and pagination.
+  - name: Departments
+    description: Department CRUD with employee counts.
+paths:
+  /auth/login:
+    post:
+      tags: [Authentication]
+      operationId: login
+      summary: Log in (token mode or session mode)
+      description: |
+        The mode is selected by the request, not by a field. A **stateful** request (its `Origin`/`Referer` matches `SANCTUM_STATEFUL_DOMAINS`) creates a session and returns **no token**; `device_name` is ignored. A request that is **not stateful** is token mode: `device_name` is required and a bearer token is returned. Logging in again from the same device replaces that device's token.
+
+        **Failed-login limit:** after 5 failed attempts per normalised email + IP within 60 seconds the next attempt returns `429` with `Retry-After`, without checking the password. Successful logins never count and clear the counter; validation failures never count.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+            examples:
+              mobile:
+                summary: Mobile (token mode)
+                value: { email: admin@example.com, password: your-password-here, device_name: pixel-8 }
+              web:
+                summary: Web (session mode, after GET /sanctum/csrf-cookie)
+                value: { email: admin@example.com, password: your-password-here }
+      responses:
+        '200':
+          description: Authenticated. Token mode returns `data.token`; session mode returns only `data.user`.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/LoginTokenResponse'
+                  - $ref: '#/components/schemas/LoginSessionResponse'
+              examples:
+                token:
+                  summary: Token mode
+                  value:
+                    data:
+                      user: { id: 1, name: HR Admin, email: admin@example.com }
+                      token: { type: Bearer, access_token: '7|<redacted>', expires_at: '2026-12-08T09:30:00Z' }
+                session:
+                  summary: Session mode
+                  value:
+                    data:
+                      user: { id: 1, name: HR Admin, email: admin@example.com }
+        '401':
+          description: Wrong email or password (`INVALID_CREDENTIALS`, generic message), or a stateful request that also sent a bearer token (`UNAUTHENTICATED`).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+              examples:
+                invalid:
+                  value: { message: The provided credentials are incorrect., code: INVALID_CREDENTIALS }
+        '419':
+          description: Session mode without a valid XSRF token.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+              examples:
+                csrf:
+                  value: { message: CSRF token mismatch., code: CSRF_TOKEN_MISMATCH }
+        '422':
+          description: Invalid body (e.g. missing `device_name` in token mode).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ValidationError' }
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /auth/logout:
+    post:
+      tags: [Authentication]
+      operationId: logout
+      summary: Log out
+      description: |
+        Token mode: deletes only the **current** token; other devices are unaffected. Session mode: destroys the session and rotates the CSRF token. Later requests with the old credential return `401`.
+      security:
+        - bearerAuth: []
+        - sessionCookie: []
+          xsrfToken: []
+      responses:
+        '204':
+          description: Logged out. Empty body.
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '419':
+          $ref: '#/components/responses/CsrfMismatch'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /auth/me:
+    get:
+      tags: [Authentication]
+      operationId: currentAdministrator
+      summary: The authenticated administrator
+      description: Returns the profile of the current administrator. Never returns a password or token.
+      security:
+        - bearerAuth: []
+        - sessionCookie: []
+      responses:
+        '200':
+          description: The current administrator.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/User' }
+              examples:
+                me:
+                  value: { data: { id: 1, name: HR Admin, email: admin@example.com } }
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /employees:
+    get:
+      tags: [Employees]
+      operationId: listEmployees
+      summary: List employees (search, filter, sort, paginate)
+      description: |
+        All filters combine with AND. `search` is a case- and accent-insensitive *contains* match on first name, last name, "first last", email and employee code. `highlighted=true` returns only active employees with strictly more than five calendar years of service, using the same cutoff that produces `is_highlighted`. A page beyond `last_page` returns `200` with an empty `data`. `id` is always the final sort tiebreaker, so pagination is stable.
+      security:
+        - bearerAuth: []
+        - sessionCookie: []
+      parameters:
+        - { name: page, in: query, schema: { type: integer, minimum: 1, maximum: 1000000, default: 1 } }
+        - { name: per_page, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 15 } }
+        - { name: search, in: query, description: 'Contains-search (max 100 chars).', schema: { type: string, maxLength: 100 } }
+        - { name: status, in: query, schema: { $ref: '#/components/schemas/EmploymentStatus' } }
+        - { name: department_id, in: query, description: 'Must be an existing department.', schema: { type: integer, minimum: 1 } }
+        - { name: highlighted, in: query, schema: { type: string, enum: ['true', 'false', '1', '0'] } }
+        - name: sort
+          in: query
+          description: '`name` sorts by last name then first name.'
+          schema:
+            type: string
+            default: name
+            enum: [name, -name, joining_date, -joining_date, employee_code, -employee_code, created_at, -created_at]
+      responses:
+        '200':
+          description: A page of employees.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EmployeePage' }
+              examples:
+                page:
+                  value:
+                    data:
+                      - id: 42
+                        employee_code: ZYL-0042
+                        first_name: Ananya
+                        last_name: Rao
+                        full_name: Ananya Rao
+                        email: ananya.rao@example.com
+                        phone: '+91 98450 12345'
+                        designation: Senior Engineer
+                        department: { id: 3, name: Engineering }
+                        joining_date: '2021-11-30'
+                        status: active
+                        years_of_service: 5
+                        is_highlighted: true
+                        created_at: '2026-11-02T10:15:00Z'
+                        updated_at: '2026-11-20T08:01:44Z'
+                    meta:
+                      pagination: { current_page: 1, per_page: 20, total: 1, last_page: 1, from: 1, to: 1 }
+                      as_of: '2026-12-01'
+                    links: { first: '/api/v1/employees?page=1&per_page=20', last: '/api/v1/employees?page=1&per_page=20', prev: null, next: null }
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '422':
+          description: Invalid query parameter (e.g. `sort=salary`, `per_page=500`, unknown `department_id`).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ValidationError' }
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/ServerError'
+    post:
+      tags: [Employees]
+      operationId: createEmployee
+      summary: Create an employee
+      description: The employee code is entered by the administrator and is never generated by the server.
+      security:
+        - bearerAuth: []
+        - sessionCookie: []
+          xsrfToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/EmployeeInput' }
+            examples:
+              new:
+                value:
+                  employee_code: ZYL-0100
+                  first_name: Ananya
+                  last_name: Rao
+                  email: ananya.rao@example.com
+                  phone: '+91 98450 12345'
+                  designation: Senior Engineer
+                  department_id: 3
+                  joining_date: '2021-11-30'
+                  status: active
+      responses:
+        '201':
+          description: Created.
+          headers:
+            Location:
+              description: Path of the new employee.
+              schema: { type: string, example: /api/v1/employees/42 }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EmployeeResponse' }
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '409':
+          $ref: '#/components/responses/DuplicateEmployee'
+        '419':
+          $ref: '#/components/responses/CsrfMismatch'
+        '422':
+          description: Validation failed (duplicate email/code, future joining date, unknown department, ...).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ValidationError' }
+              examples:
+                invalid:
+                  value:
+                    message: The given data was invalid.
+                    code: VALIDATION_FAILED
+                    errors:
+                      email: [The email has already been taken.]
+                      joining_date: [The joining date must not be in the future.]
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /employees/{employee}:
+    parameters:
+      - $ref: '#/components/parameters/EmployeeId'
+    get:
+      tags: [Employees]
+      operationId: getEmployee
+      summary: Get one employee
+      security:
+        - bearerAuth: []
+        - sessionCookie: []
+      responses:
+        '200':
+          description: The employee, with derived long-service values.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EmployeeResponse' }
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '404':
+          $ref: '#/components/responses/EmployeeNotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/ServerError'
+    put:
+      tags: [Employees]
+      operationId: updateEmployee
+      summary: Replace an employee
+      description: Full replacement. Every writable field is required. Uniqueness checks ignore this employee.
+      security:
+        - bearerAuth: []
+        - sessionCookie: []
+          xsrfToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/EmployeeInput' }
+      responses:
+        '200':
+          description: Updated.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EmployeeResponse' }
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '404':
+          $ref: '#/components/responses/EmployeeNotFound'
+        '409':
+          $ref: '#/components/responses/DuplicateEmployee'
+        '419':
+          $ref: '#/components/responses/CsrfMismatch'
+        '422':
+          description: Validation failed.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ValidationError' }
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/ServerError'
+    delete:
+      tags: [Employees]
+      operationId: deleteEmployee
+      summary: Delete an employee (permanent)
+      description: Hard delete. The row is permanently removed.
+      security:
+        - bearerAuth: []
+        - sessionCookie: []
+          xsrfToken: []
+      responses:
+        '204':
+          description: Deleted. Empty body.
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '404':
+          $ref: '#/components/responses/EmployeeNotFound'
+        '419':
+          $ref: '#/components/responses/CsrfMismatch'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /departments:
+    get:
+      tags: [Departments]
+      operationId: listDepartments
+      summary: List departments
+      description: |
+        `employees_count` is an aggregate computed per request, not a stored value. Clients that need every department (dropdowns) page through all results with `per_page=100`.
+      security:
+        - bearerAuth: []
+        - sessionCookie: []
+      parameters:
+        - { name: page, in: query, schema: { type: integer, minimum: 1, default: 1 } }
+        - { name: per_page, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 50 } }
+        - { name: search, in: query, description: 'Contains-search on name (max 100 chars).', schema: { type: string, maxLength: 100 } }
+        - { name: sort, in: query, schema: { type: string, default: name, enum: [name, -name, created_at, -created_at] } }
+      responses:
+        '200':
+          description: A page of departments.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DepartmentPage' }
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '422':
+          description: Invalid query parameter.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ValidationError' }
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/ServerError'
+    post:
+      tags: [Departments]
+      operationId: createDepartment
+      summary: Create a department
+      security:
+        - bearerAuth: []
+        - sessionCookie: []
+          xsrfToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DepartmentInput' }
+            examples:
+              new:
+                value: { name: Engineering, description: 'Product engineering and platform teams.' }
+      responses:
+        '201':
+          description: Created.
+          headers:
+            Location:
+              description: Path of the new department.
+              schema: { type: string, example: /api/v1/departments/3 }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DepartmentResponse' }
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '419':
+          $ref: '#/components/responses/CsrfMismatch'
+        '422':
+          description: Validation failed (e.g. the name is already used, compared case-insensitively).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ValidationError' }
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /departments/{department}:
+    parameters:
+      - $ref: '#/components/parameters/DepartmentId'
+    get:
+      tags: [Departments]
+      operationId: getDepartment
+      summary: Get one department
+      security:
+        - bearerAuth: []
+        - sessionCookie: []
+      responses:
+        '200':
+          description: The department.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DepartmentResponse' }
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '404':
+          $ref: '#/components/responses/DepartmentNotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/ServerError'
+    put:
+      tags: [Departments]
+      operationId: updateDepartment
+      summary: Replace a department
+      security:
+        - bearerAuth: []
+        - sessionCookie: []
+          xsrfToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DepartmentInput' }
+      responses:
+        '200':
+          description: Updated.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DepartmentResponse' }
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '404':
+          $ref: '#/components/responses/DepartmentNotFound'
+        '419':
+          $ref: '#/components/responses/CsrfMismatch'
+        '422':
+          description: Validation failed.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ValidationError' }
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/ServerError'
+    delete:
+      tags: [Departments]
+      operationId: deleteDepartment
+      summary: Delete a department
+      description: Allowed only when no employee belongs to the department; otherwise `409 DEPARTMENT_HAS_EMPLOYEES` and nothing changes.
+      security:
+        - bearerAuth: []
+        - sessionCookie: []
+          xsrfToken: []
+      responses:
+        '204':
+          description: Deleted. Empty body.
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '404':
+          $ref: '#/components/responses/DepartmentNotFound'
+        '409':
+          description: The department still has employees.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+              examples:
+                inUse:
+                  value: { message: The department still has employees and cannot be deleted., code: DEPARTMENT_HAS_EMPLOYEES }
+        '419':
+          $ref: '#/components/responses/CsrfMismatch'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /sanctum/csrf-cookie:
+    servers:
+      - url: /
+        description: Unversioned Sanctum route.
+    get:
+      tags: [Authentication]
+      operationId: csrfCookie
+      summary: Web only - obtain the XSRF cookie
+      description: Sanctum's built-in route. Call it before logging in from the web client. It sets the readable `XSRF-TOKEN` cookie (echo its value in the `X-XSRF-TOKEN` header) and starts the HttpOnly session cookie.
+      security: []
+      responses:
+        '204':
+          description: Cookies set. Empty body.
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: Sanctum personal access token from `POST /auth/login` in token mode (mobile). Expires at `token.expires_at`.
+    sessionCookie:
+      type: apiKey
+      in: cookie
+      name: session
+      description: HttpOnly Laravel session cookie set by a stateful (web) login. The actual cookie name is `<app>-session`; browsers send it automatically.
+    xsrfToken:
+      type: apiKey
+      in: header
+      name: X-XSRF-TOKEN
+      description: Value of the `XSRF-TOKEN` cookie. Required on state-changing web requests.
+  parameters:
+    EmployeeId:
+      name: employee
+      in: path
+      required: true
+      description: Positive integer id. Non-numeric values do not match the route and return 404.
+      schema: { type: integer, minimum: 1 }
+    DepartmentId:
+      name: department
+      in: path
+      required: true
+      description: Positive integer id. Non-numeric values do not match the route and return 404.
+      schema: { type: integer, minimum: 1 }
+  responses:
+    Unauthenticated:
+      description: Missing, invalid, expired or revoked token or session.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          examples:
+            unauthenticated:
+              value: { message: Unauthenticated., code: UNAUTHENTICATED }
+    CsrfMismatch:
+      description: Web session request without a valid XSRF token.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          examples:
+            csrf:
+              value: { message: CSRF token mismatch., code: CSRF_TOKEN_MISMATCH }
+    TooManyRequests:
+      description: Rate limit exceeded (`api` limiter 120/min, or the failed-login limit on login).
+      headers:
+        Retry-After:
+          description: Seconds until the next attempt may succeed.
+          schema: { type: integer, minimum: 1 }
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          examples:
+            limited:
+              value: { message: Too many requests. Please try again later., code: TOO_MANY_REQUESTS }
+    EmployeeNotFound:
+      description: Unknown employee.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          examples:
+            missing:
+              value: { message: Employee not found., code: EMPLOYEE_NOT_FOUND }
+    ServerError:
+      description: Unexpected error. The message is generic; no stack trace is returned unless debugging is enabled.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          examples:
+            error:
+              value: { message: Server error., code: SERVER_ERROR }
+    DepartmentNotFound:
+      description: Unknown department.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          examples:
+            missing:
+              value: { message: Department not found., code: DEPARTMENT_NOT_FOUND }
+    DuplicateEmployee:
+      description: A race on a unique email or employee code that slipped past validation (database constraint backstop). Normally duplicates return `422`.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+  schemas:
+    Error:
+      type: object
+      required: [message, code]
+      properties:
+        message: { type: string }
+        code:
+          type: string
+          description: Stable machine-readable code.
+          example: UNAUTHENTICATED
+    ValidationError:
+      type: object
+      required: [message, code, errors]
+      properties:
+        message: { type: string, example: The given data was invalid. }
+        code: { type: string, enum: [VALIDATION_FAILED] }
+        errors:
+          type: object
+          additionalProperties:
+            type: array
+            items: { type: string }
+    User:
+      type: object
+      required: [id, name, email]
+      properties:
+        id: { type: integer }
+        name: { type: string }
+        email: { type: string, format: email }
+    LoginRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email: { type: string, format: email, maxLength: 255 }
+        password: { type: string, maxLength: 255, format: password }
+        device_name:
+          type: string
+          maxLength: 100
+          description: Required in token mode (mobile); ignored in session mode.
+    LoginTokenResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: object
+          required: [user, token]
+          properties:
+            user: { $ref: '#/components/schemas/User' }
+            token:
+              type: object
+              required: [type, access_token, expires_at]
+              properties:
+                type: { type: string, enum: [Bearer] }
+                access_token: { type: string }
+                expires_at: { type: string, format: date-time }
+    LoginSessionResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: object
+          required: [user]
+          properties:
+            user: { $ref: '#/components/schemas/User' }
+    EmploymentStatus:
+      type: string
+      enum: [active, inactive]
+    DepartmentRef:
+      type: object
+      required: [id, name]
+      properties:
+        id: { type: integer }
+        name: { type: string }
+    Employee:
+      type: object
+      required: [id, employee_code, first_name, last_name, full_name, email, phone, designation, department, joining_date, status, years_of_service, is_highlighted, created_at, updated_at]
+      properties:
+        id: { type: integer }
+        employee_code: { type: string }
+        first_name: { type: string }
+        last_name: { type: string }
+        full_name: { type: string, description: 'Derived, not stored.' }
+        email: { type: string, format: email }
+        phone: { type: string, nullable: true }
+        designation: { type: string }
+        department: { $ref: '#/components/schemas/DepartmentRef' }
+        joining_date: { type: string, format: date }
+        status: { $ref: '#/components/schemas/EmploymentStatus' }
+        years_of_service:
+          type: integer
+          description: Completed whole calendar years as of `meta.as_of`. Derived by the backend, never stored.
+        is_highlighted:
+          type: boolean
+          description: True iff the employee is active and has strictly more than five calendar years of service. Derived by the backend; clients must not recalculate it. Can be true while `years_of_service` is 5 (five years and some days).
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    EmployeeInput:
+      type: object
+      required: [employee_code, first_name, last_name, email, designation, department_id, joining_date, status]
+      properties:
+        employee_code: { type: string, pattern: '^[A-Z0-9-]{3,20}$', description: 'Unique.' }
+        first_name: { type: string, minLength: 1, maxLength: 100 }
+        last_name: { type: string, minLength: 1, maxLength: 100 }
+        email: { type: string, format: email, maxLength: 255, description: 'Unique, case-insensitive; stored lowercase.' }
+        phone: { type: string, nullable: true, maxLength: 20, pattern: '^\+?[0-9 ()-]{7,20}$' }
+        designation: { type: string, minLength: 1, maxLength: 100 }
+        department_id: { type: integer, minimum: 1, description: 'Must exist.' }
+        joining_date: { type: string, format: date, description: 'A real calendar date, 1950-01-01 or later and not after the business date (Asia/Kolkata).' }
+        status: { $ref: '#/components/schemas/EmploymentStatus' }
+    EmployeeResponse:
+      type: object
+      required: [data, meta]
+      properties:
+        data: { $ref: '#/components/schemas/Employee' }
+        meta:
+          type: object
+          required: [as_of]
+          properties:
+            as_of: { type: string, format: date, description: 'The request''s business date (Asia/Kolkata).' }
+    Pagination:
+      type: object
+      required: [current_page, per_page, total, last_page, from, to]
+      properties:
+        current_page: { type: integer }
+        per_page: { type: integer }
+        total: { type: integer }
+        last_page: { type: integer }
+        from: { type: integer, nullable: true }
+        to: { type: integer, nullable: true }
+    PageLinks:
+      type: object
+      required: [first, last, prev, next]
+      description: Links preserve the active query parameters.
+      properties:
+        first: { type: string }
+        last: { type: string }
+        prev: { type: string, nullable: true }
+        next: { type: string, nullable: true }
+    EmployeePage:
+      type: object
+      required: [data, meta, links]
+      properties:
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/Employee' }
+        meta:
+          type: object
+          required: [pagination, as_of]
+          properties:
+            pagination: { $ref: '#/components/schemas/Pagination' }
+            as_of: { type: string, format: date }
+        links: { $ref: '#/components/schemas/PageLinks' }
+    Department:
+      type: object
+      required: [id, name, description, employees_count, created_at, updated_at]
+      properties:
+        id: { type: integer }
+        name: { type: string }
+        description: { type: string, nullable: true }
+        employees_count: { type: integer, description: 'Aggregate computed per request, not stored.' }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    DepartmentInput:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string, minLength: 2, maxLength: 100, description: 'Unique, case-insensitive.' }
+        description: { type: string, nullable: true, maxLength: 1000 }
+    DepartmentResponse:
+      type: object
+      required: [data]
+      properties:
+        data: { $ref: '#/components/schemas/Department' }
+    DepartmentPage:
+      type: object
+      required: [data, meta, links]
+      properties:
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/Department' }
+        meta:
+          type: object
+          required: [pagination]
+          properties:
+            pagination: { $ref: '#/components/schemas/Pagination' }
+        links: { $ref: '#/components/schemas/PageLinks' }
