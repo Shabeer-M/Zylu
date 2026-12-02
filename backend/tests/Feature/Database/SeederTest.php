@@ -152,6 +152,51 @@ class SeederTest extends TestCase
         $this->assertTrue(Hash::check(self::STRONG_PASSWORD, (string) DB::table('users')->value('password')));
     }
 
+    #[Test]
+    public function the_admin_seeder_hashes_the_exact_password_and_trims_only_email_and_name(): void
+    {
+        // PR #3 review, Finding 3: surrounding spaces are part of the password, never trimmed away.
+        $padded = '  '.self::STRONG_PASSWORD.' ';
+        $this->configureAdmin('  Admin@Example.com  ', $padded, '  HR Lead  ');
+
+        $this->seed(AdminUserSeeder::class);
+
+        $user = User::query()->sole();
+        $hash = (string) DB::table('users')->value('password');
+        $this->assertSame('admin@example.com', $user->email);
+        $this->assertSame('HR Lead', $user->name);
+        $this->assertTrue(Hash::check($padded, $hash), 'The exact configured password is hashed.');
+        $this->assertFalse(Hash::check(self::STRONG_PASSWORD, $hash), 'A trimmed password must not authenticate.');
+    }
+
+    /**
+     * @return array<string, array{0: ?string, 1: string}>
+     */
+    public static function blankAdminPasswords(): array
+    {
+        return [
+            'spaces with an email' => ['admin@example.com', str_repeat(' ', 16)],
+            'tabs and newlines with an email' => ['admin@example.com', "\t\n \t\n \t\n \t\n \t\n"],
+            'spaces without an email' => [null, str_repeat(' ', 16)],
+        ];
+    }
+
+    #[Test]
+    #[DataProvider('blankAdminPasswords')]
+    public function the_admin_seeder_refuses_a_whitespace_only_password_explicitly(?string $email, string $password): void
+    {
+        $this->configureAdmin($email, $password);
+
+        try {
+            $this->seed(AdminUserSeeder::class);
+            $this->fail('A whitespace-only administrator password was accepted or silently skipped.');
+        } catch (RuntimeException $exception) {
+            $this->assertSame('SEED_ADMIN_PASSWORD must not be blank or whitespace-only.', $exception->getMessage());
+        }
+
+        $this->assertSame(0, User::query()->count());
+    }
+
     /**
      * @return array<string, array{0: ?string, 1: ?string}>
      */
@@ -222,10 +267,10 @@ class SeederTest extends TestCase
         $this->app->forgetInstance(BusinessDate::class);
     }
 
-    private function configureAdmin(?string $email, ?string $password): void
+    private function configureAdmin(?string $email, ?string $password, string $name = 'HR Admin'): void
     {
         config([
-            'seeding.admin.name' => 'HR Admin',
+            'seeding.admin.name' => $name,
             'seeding.admin.email' => $email,
             'seeding.admin.password' => $password,
         ]);

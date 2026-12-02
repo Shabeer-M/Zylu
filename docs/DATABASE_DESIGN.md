@@ -147,7 +147,7 @@ Rules:
 
 | Seeder | Content |
 |---|---|
-| `AdminUserSeeder` | One administrator from `SEED_ADMIN_NAME`, `SEED_ADMIN_EMAIL`, `SEED_ADMIN_PASSWORD`, read through `config/seeding.php` (no default email or password). **Implemented in M3:** skipped when unconfigured outside production; **refused** when unconfigured in production; half-configuration, invalid emails and weak or default passwords (fewer than 12 characters, common words, equal to the email) are refused in every environment. Stored as a bcrypt hash; never printed. |
+| `AdminUserSeeder` | One administrator from `SEED_ADMIN_NAME`, `SEED_ADMIN_EMAIL`, `SEED_ADMIN_PASSWORD`, read through `config/seeding.php` (no default email or password). **Implemented in M3:** skipped when unconfigured outside production; **refused** when unconfigured in production; half-configuration, invalid emails, whitespace-only passwords and weak or default passwords (fewer than 12 characters, common words, equal to the email) are refused in every environment. Email and name are trimmed; the password is never trimmed, and the exact configured value is validated and stored as a bcrypt hash. Never printed. |
 | `DepartmentSeeder` | 8 departments: Engineering, Product, Design, Sales, Marketing, Human Resources, Finance, Operations (with descriptions). |
 | `EmployeeSeeder` | ~60 realistic employees from factories, distributed across departments, ~80% active. Joining dates are spread over 0–12 years. |
 | `BoundaryEmployeeSeeder` | Demo boundary cases computed **relative to the seeding day** (via the `Clock`), so the demo is correct whenever it is seeded: exactly 5 years, 5 years + 1 day, 5 years − 1 day, 6 years, 4 years (active); 8 years and 2 years (inactive); plus a fixed 29 February joiner (`2020-02-29`). |

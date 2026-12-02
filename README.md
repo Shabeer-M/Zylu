@@ -89,7 +89,7 @@ env -u DB_URL DB_CONNECTION=mysql DB_DATABASE=zylu_ems_testing \
     php artisan migrate:fresh --seed --env=testing --force
 ```
 
-To provision the administrator, set `SEED_ADMIN_EMAIL` and a strong `SEED_ADMIN_PASSWORD` (at least 12 characters, no common words) in your local `backend/.env` before `db:seed`. Weak or default passwords are refused.
+To provision the administrator, set `SEED_ADMIN_EMAIL` and a strong `SEED_ADMIN_PASSWORD` (at least 12 characters, no common words) in your local `backend/.env` before `db:seed`. Weak, default and whitespace-only passwords are refused. The email and name are trimmed, but the password is hashed exactly as configured. Quote it in `.env` if it deliberately starts or ends with spaces, because unquoted `.env` values are trimmed when loaded.
 
 Run the API:
 
