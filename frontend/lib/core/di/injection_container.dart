@@ -12,10 +12,21 @@ import '../../features/auth/domain/usecases/logout.dart';
 import '../../features/auth/domain/usecases/restore_session.dart';
 import '../../features/auth/presentation/bloc/auth/auth_bloc.dart';
 import '../../features/auth/presentation/bloc/login/login_bloc.dart';
+import '../../features/dashboard/data/datasources/dashboard_remote_data_source.dart';
+import '../../features/dashboard/data/repositories/dashboard_repository_impl.dart';
+import '../../features/dashboard/domain/repositories/dashboard_repository.dart';
+import '../../features/dashboard/domain/usecases/get_dashboard_summary.dart';
+import '../../features/dashboard/presentation/bloc/dashboard_bloc.dart';
 import '../../features/departments/data/datasources/department_remote_data_source.dart';
 import '../../features/departments/data/repositories/department_repository_impl.dart';
 import '../../features/departments/domain/repositories/department_repository.dart';
+import '../../features/departments/domain/usecases/create_department.dart';
+import '../../features/departments/domain/usecases/delete_department.dart';
 import '../../features/departments/domain/usecases/get_all_departments.dart';
+import '../../features/departments/domain/usecases/list_departments.dart';
+import '../../features/departments/domain/usecases/update_department.dart';
+import '../../features/departments/presentation/bloc/department_form/department_form_cubit.dart';
+import '../../features/departments/presentation/bloc/department_list/department_list_bloc.dart';
 import '../../features/departments/presentation/bloc/department_options/department_options_bloc.dart';
 import '../../features/employees/data/datasources/employee_remote_data_source.dart';
 import '../../features/employees/data/repositories/employee_repository_impl.dart';
@@ -74,11 +85,23 @@ Future<void> configureDependencies(AppConfig config, {bool isWeb = kIsWeb}) asyn
   sl.registerFactory(() => AuthBloc(sl(), sl(), sl(), sl()));
   sl.registerFactory(() => LoginBloc(sl()));
 
-  // departments (read-only)
+  // departments (dropdown options + management)
   sl.registerLazySingleton(() => DepartmentRemoteDataSource(sl(), sl()));
   sl.registerLazySingleton<DepartmentRepository>(() => DepartmentRepositoryImpl(sl()));
   sl.registerLazySingleton(() => GetAllDepartments(sl()));
+  sl.registerLazySingleton(() => ListDepartments(sl()));
+  sl.registerLazySingleton(() => CreateDepartment(sl()));
+  sl.registerLazySingleton(() => UpdateDepartment(sl()));
+  sl.registerLazySingleton(() => DeleteDepartment(sl()));
   sl.registerFactory(() => DepartmentOptionsBloc(sl()));
+  sl.registerFactory(() => DepartmentListBloc(sl(), sl()));
+  sl.registerFactoryParam<DepartmentFormCubit, int?, void>((id, _) => DepartmentFormCubit(sl(), sl(), editingId: id));
+
+  // dashboard
+  sl.registerLazySingleton(() => DashboardRemoteDataSource(sl(), sl()));
+  sl.registerLazySingleton<DashboardRepository>(() => DashboardRepositoryImpl(sl()));
+  sl.registerLazySingleton(() => GetDashboardSummary(sl()));
+  sl.registerFactory(() => DashboardBloc(sl()));
 
   // employees
   sl.registerLazySingleton(() => EmployeeRemoteDataSource(sl(), sl()));

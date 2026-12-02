@@ -13,15 +13,32 @@ import 'app_button.dart';
 import 'app_shell_scope.dart';
 
 class _Destination {
-  const _Destination(this.label, this.icon, this.selectedIcon, this.route);
+  const _Destination(this.label, this.icon, this.selectedIcon, this.route, this.section, {this.railLabel});
 
   final String label;
   final IconData icon;
   final IconData selectedIcon;
   final String route;
+  final ShellSection section;
+
+  /// A shorter label for the 88 dp rail.
+  final String? railLabel;
 }
 
-const _destinations = [_Destination('Employees', Icons.groups_outlined, Icons.groups_rounded, Routes.employees)];
+/// The top-level areas of the app; the scaffold highlights the one the page belongs to.
+enum ShellSection { dashboard, employees, departments, apiDocs, profile }
+
+const _dashboard = _Destination('Dashboard', Icons.space_dashboard_outlined, Icons.space_dashboard_rounded, Routes.dashboard, ShellSection.dashboard);
+const _employees = _Destination('Employees', Icons.groups_outlined, Icons.groups_rounded, Routes.employees, ShellSection.employees);
+const _departments = _Destination('Departments', Icons.apartment_outlined, Icons.apartment_rounded, Routes.departments, ShellSection.departments);
+const _apiDocs = _Destination('API documentation', Icons.menu_book_outlined, Icons.menu_book_rounded, Routes.apiDocs, ShellSection.apiDocs, railLabel: 'API docs');
+const _profile = _Destination('Profile', Icons.person_outline_rounded, Icons.person_rounded, Routes.profile, ShellSection.profile);
+
+/// Sidebar and rail: everything. The compact bottom bar keeps the four daily areas; API
+/// documentation lives in the account menu there.
+const _menuDestinations = [_dashboard, _employees, _departments];
+const _helpDestinations = [_apiDocs, _profile];
+const _bottomBarDestinations = [_dashboard, _employees, _departments, _profile];
 
 /// The application chrome, adapted to the window:
 /// * compact (< 600 dp): a top bar with the page title, back button and account menu;
@@ -33,6 +50,7 @@ class ResponsiveScaffold extends StatelessWidget {
     super.key,
     required this.title,
     required this.body,
+    this.section = ShellSection.employees,
     this.showBack = false,
     this.onBack,
     this.backLabel = 'Employees',
@@ -43,6 +61,9 @@ class ResponsiveScaffold extends StatelessWidget {
   /// Shown in the top bar on compact screens.
   final String title;
   final Widget body;
+
+  /// Which navigation entry is highlighted.
+  final ShellSection section;
 
   /// Sub-pages (details, forms) show a way back.
   final bool showBack;
@@ -57,7 +78,7 @@ class ResponsiveScaffold extends StatelessWidget {
     } else if (context.canPop()) {
       context.pop();
     } else {
-      context.go(Routes.employees);
+      context.go(_sectionRoute(section));
     }
   }
 
@@ -78,15 +99,45 @@ class ResponsiveScaffold extends StatelessWidget {
                 ? _CompactTopBar(title: title, showBack: showBack, onBack: () => _back(context), actions: compactActions)
                 : null,
             floatingActionButton: size.isCompact ? compactFloatingActionButton : null,
+            // Top-level pages on a phone get a bottom bar; sub-pages (details, forms) do not.
+            bottomNavigationBar: size.isCompact && !showBack ? _BottomBar(section: section) : null,
             body: size.isCompact
                 ? content
                 : Row(children: [
-                    size.isExpanded ? const _Sidebar() : const _Rail(),
+                    size.isExpanded ? _Sidebar(section: section) : _Rail(section: section),
                     Expanded(child: content),
                   ]),
           );
         },
       );
+}
+
+String _sectionRoute(ShellSection section) => switch (section) {
+      ShellSection.dashboard => Routes.dashboard,
+      ShellSection.employees => Routes.employees,
+      ShellSection.departments => Routes.departments,
+      ShellSection.apiDocs => Routes.apiDocs,
+      ShellSection.profile => Routes.profile,
+    };
+
+class _BottomBar extends StatelessWidget {
+  const _BottomBar({required this.section});
+
+  final ShellSection section;
+
+  @override
+  Widget build(BuildContext context) {
+    final selected = _bottomBarDestinations.indexWhere((d) => d.section == section);
+    return NavigationBar(
+      selectedIndex: selected < 0 ? 0 : selected,
+      // An area outside the bar (API documentation) keeps the bar neutral rather than lying.
+      indicatorColor: selected < 0 ? Colors.transparent : null,
+      onDestinationSelected: (i) => context.go(_bottomBarDestinations[i].route),
+      destinations: [
+        for (final d in _bottomBarDestinations) NavigationDestination(icon: Icon(d.icon), selectedIcon: Icon(d.selectedIcon), label: d.label, tooltip: d.label),
+      ],
+    );
+  }
 }
 
 class _CompactTopBar extends StatelessWidget implements PreferredSizeWidget {
@@ -151,7 +202,9 @@ class _Brand extends StatelessWidget {
 }
 
 class _Sidebar extends StatelessWidget {
-  const _Sidebar();
+  const _Sidebar({required this.section});
+
+  final ShellSection section;
 
   @override
   Widget build(BuildContext context) {
@@ -162,10 +215,20 @@ class _Sidebar extends StatelessWidget {
       padding: const EdgeInsets.all(AppSpacing.lg),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         const Padding(padding: EdgeInsets.fromLTRB(AppSpacing.xs, AppSpacing.xs, 0, AppSpacing.xl), child: _Brand()),
-        Text('MENU', style: AppTypography.overline),
-        const SizedBox(height: AppSpacing.sm),
-        for (final d in _destinations) _NavItem(destination: d, selected: true),
-        const Spacer(),
+        // The navigation scrolls on very short windows instead of overflowing.
+        Expanded(
+          child: SingleChildScrollView(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Text('MENU', style: AppTypography.overline),
+              const SizedBox(height: AppSpacing.sm),
+              for (final d in _menuDestinations) _NavItem(destination: d, selected: d.section == section),
+              const SizedBox(height: AppSpacing.lg),
+              Text('HELP & ACCOUNT', style: AppTypography.overline),
+              const SizedBox(height: AppSpacing.sm),
+              for (final d in _helpDestinations) _NavItem(destination: d, selected: d.section == section),
+            ]),
+          ),
+        ),
         if (scope?.userName != null) _UserTile(name: scope!.userName!, email: scope.userEmail, onSignOut: scope.onSignOut),
       ]),
     );
@@ -173,7 +236,9 @@ class _Sidebar extends StatelessWidget {
 }
 
 class _Rail extends StatelessWidget {
-  const _Rail();
+  const _Rail({required this.section});
+
+  final ShellSection section;
 
   @override
   Widget build(BuildContext context) {
@@ -185,8 +250,13 @@ class _Rail extends StatelessWidget {
       child: Column(children: [
         const _Brand(showName: false),
         const SizedBox(height: AppSpacing.xl),
-        for (final d in _destinations) _NavItem(destination: d, selected: true, rail: true),
-        const Spacer(),
+        Expanded(
+          child: SingleChildScrollView(
+            child: Column(children: [
+              for (final d in [..._menuDestinations, ..._helpDestinations]) _NavItem(destination: d, selected: d.section == section, rail: true),
+            ]),
+          ),
+        ),
         if (scope?.userName != null) ...[
           Tooltip(message: '${scope!.userName}', child: AppAvatar(name: scope.userName!, seed: scope.userName!.length, size: 36)),
           const SizedBox(height: AppSpacing.sm),
@@ -236,7 +306,7 @@ class _NavItemState extends State<_NavItem> {
             padding: widget.rail ? const EdgeInsets.symmetric(vertical: AppSpacing.sm + 2) : const EdgeInsets.symmetric(horizontal: AppSpacing.md, vertical: AppSpacing.md),
             decoration: BoxDecoration(color: bg, borderRadius: AppRadius.mdAll),
             child: widget.rail
-                ? Column(mainAxisSize: MainAxisSize.min, children: [icon, const SizedBox(height: 2), Text(d.label, style: AppTypography.label.copyWith(color: fg))])
+                ? Column(mainAxisSize: MainAxisSize.min, children: [icon, const SizedBox(height: 2), Text(d.railLabel ?? d.label, maxLines: 1, overflow: TextOverflow.ellipsis, textAlign: TextAlign.center, style: AppTypography.label.copyWith(color: fg))])
                 : Row(children: [icon, const SizedBox(width: AppSpacing.md), Expanded(child: Text(d.label, maxLines: 1, overflow: TextOverflow.ellipsis, style: AppTypography.bodyStrong.copyWith(color: fg)))]),
           ),
         ),
@@ -285,10 +355,20 @@ class _AccountMenu extends StatelessWidget {
       itemBuilder: (context) => [
         if (name != null) PopupMenuItem<String>(enabled: false, child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(name, style: AppTypography.bodyStrong), if (scope?.userEmail != null) Text(scope!.userEmail!, style: AppTypography.caption)])),
         if (name != null) const PopupMenuDivider(),
-        const PopupMenuItem<String>(value: 'logout', child: Row(children: [Icon(Icons.logout_rounded, size: 20), SizedBox(width: AppSpacing.md), Text('Sign out')])),
+        const PopupMenuItem<String>(value: 'profile', child: Row(children: [Icon(Icons.person_outline_rounded, size: 20), SizedBox(width: AppSpacing.md), Flexible(child: Text('Profile', overflow: TextOverflow.ellipsis))])),
+        const PopupMenuItem<String>(value: 'api-docs', child: Row(children: [Icon(Icons.menu_book_outlined, size: 20), SizedBox(width: AppSpacing.md), Flexible(child: Text('API documentation', overflow: TextOverflow.ellipsis))])),
+        const PopupMenuDivider(),
+        const PopupMenuItem<String>(value: 'logout', child: Row(children: [Icon(Icons.logout_rounded, size: 20), SizedBox(width: AppSpacing.md), Flexible(child: Text('Sign out', overflow: TextOverflow.ellipsis))])),
       ],
       onSelected: (value) {
-        if (value == 'logout') scope?.onSignOut?.call();
+        switch (value) {
+          case 'logout':
+            scope?.onSignOut?.call();
+          case 'profile':
+            context.go(Routes.profile);
+          case 'api-docs':
+            context.go(Routes.apiDocs);
+        }
       },
     );
   }

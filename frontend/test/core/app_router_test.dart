@@ -41,6 +41,7 @@ void main() {
   Future<void> start(WidgetTester tester, AuthState state, String initial) async {
     when(() => auth.state).thenReturn(state);
     router = createRouter(auth, appRoutes: [
+      for (final path in ['/dashboard', '/departments', '/api-docs', '/profile', '/employees/new']) GoRoute(path: path, builder: (_, _) => Text('PAGE $path')),
       GoRoute(path: '/employees', builder: (_, _) => const Text('LIST'), routes: [
         GoRoute(path: ':id', builder: (_, s) => Text('DETAIL ${s.pathParameters['id']}'), routes: [GoRoute(path: 'edit', builder: (_, s) => Text('EDIT ${s.pathParameters['id']}'))]),
       ]),
@@ -77,10 +78,10 @@ void main() {
 
   testWidgets('an unsafe or login "from" falls back to the list', (tester) async {
     await start(tester, const Authenticated(user), '/login?from=https://evil.test');
-    expect(location(), '/employees');
+    expect(location(), '/dashboard');
     router.go('/login?from=/login');
     await tester.pump();
-    expect(location(), '/employees');
+    expect(location(), '/dashboard');
   });
 
   testWidgets('pushed pages are reflected in the address and back returns to the list', (tester) async {
@@ -96,9 +97,18 @@ void main() {
     expect(location(), '/employees');
   });
 
+  testWidgets('every authenticated screen redirects a signed-out visitor to login and remembers it', (tester) async {
+    for (final path in ['/dashboard', '/employees', '/employees/new', '/employees/3', '/employees/3/edit', '/departments', '/api-docs', '/profile']) {
+      await start(tester, const Unauthenticated(), path);
+      expect(Uri.parse(location()).path, '/login', reason: path);
+      expect(Uri.parse(location()).queryParameters['from'], path, reason: path);
+      if (path != '/profile') router.dispose();
+    }
+  });
+
   testWidgets('an unknown path shows the not-found page with a way back', (tester) async {
     await start(tester, const Authenticated(user), '/nope');
     expect(find.text('Page not found'), findsOneWidget);
-    expect(find.text('Go to employees'), findsWidgets);
+    expect(find.text('Go to dashboard'), findsWidgets);
   });
 }

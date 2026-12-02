@@ -28,12 +28,27 @@ void main() {
     expect(File('pubspec.yaml').readAsStringSync(), isNot(contains('shared_preferences')));
   });
 
-  test('the employees feature does no date arithmetic to decide highlighting (AC-42, BR-8)', () {
+  test('no feature does date arithmetic to decide eligibility: employees, dashboard and departments (AC-42, BR-8)', () {
     final violations = _violations(
-      _dartFiles('lib/features/employees'),
+      [..._dartFiles('lib/features/employees'), ..._dartFiles('lib/features/dashboard'), ..._dartFiles('lib/features/departments')],
       RegExp(r'DateTime\.now|\.difference\(|\.subtract\(|\.isBefore\(|\.isAfter\(|Duration\(days|yearsOfService\s*[<>]=?|365'),
     );
     expect(violations, isEmpty);
+  });
+
+  test('the dashboard shows the API long-service count; it never counts highlighted employees itself', () {
+    final violations = _violations(
+      _dartFiles('lib/features/dashboard'),
+      RegExp(r'\.where\(\(?\w*\)?\s*=>\s*\w*\.?isHighlighted|isHighlighted\)\.length'),
+    );
+    expect(violations, isEmpty);
+  });
+
+  test('every authenticated screen is reachable only through the router, and the Routes table lists them', () {
+    final routes = File('lib/core/routing/routes.dart').readAsStringSync();
+    for (final path in ['/dashboard', '/employees', '/departments', '/api-docs', '/profile', '/login']) {
+      expect(routes, contains("'$path'"), reason: path);
+    }
   });
 
   group('central design system (no hard-coded design values)', () {
@@ -61,7 +76,7 @@ void main() {
     });
 
     test('the one-and-only widgets exist for the shared component library', () {
-      for (final name in ['app_button', 'app_text_field', 'app_dropdown', 'app_search_field', 'app_card', 'app_dialog', 'app_status_chip', 'app_avatar', 'app_empty_state', 'app_loading_state', 'app_error_state', 'app_skeleton', 'responsive_scaffold', 'responsive_content', 'app_section_header']) {
+      for (final name in ['app_button', 'app_text_field', 'app_dropdown', 'app_search_field', 'app_card', 'app_dialog', 'app_status_chip', 'app_avatar', 'app_empty_state', 'app_loading_state', 'app_error_state', 'app_skeleton', 'responsive_scaffold', 'responsive_content', 'app_section_header', 'app_page_header', 'app_pagination_bar', 'app_stat_card', 'app_banner', 'app_snackbar']) {
         expect(File('lib/core/widgets/$name.dart').existsSync(), isTrue, reason: name);
       }
     });

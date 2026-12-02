@@ -262,7 +262,8 @@ void main() {
       await tester.pumpWidget(testApp(scaffold()));
 
       expect(find.byType(AppBar), findsOneWidget);
-      expect(find.text('Employees'), findsOneWidget);
+      expect(find.descendant(of: find.byType(AppBar), matching: find.text('Employees')), findsOneWidget);
+      expect(find.byType(NavigationBar), findsOneWidget, reason: 'top-level pages get a bottom navigation bar on a phone');
       expect(find.text('MENU'), findsNothing);
       expect(find.text('content'), findsOneWidget);
     });
