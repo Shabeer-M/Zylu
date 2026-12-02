@@ -154,13 +154,20 @@ Rules:
 
 Factories (`DepartmentModelFactory`, `EmployeeModelFactory`) are also used by tests with explicit dates.
 
-**Seeding commands (M3 decision D4).** Destructive commands run **only** against the testing schema:
+**Seeding commands (M3 decision D4; PR #3 review, Finding 1).** Destructive commands run **only** against the testing schema. The documented reset pins its target explicitly, so an inherited `DB_URL` or `DB_DATABASE` cannot redirect it:
 
 ```bash
-php artisan migrate:fresh --seed --env=testing   # zylu_ems_testing only (needs DB_PASSWORD exported)
+cd backend
+export DB_PASSWORD="$(sed -n 's/^DB_PASSWORD=//p' .env)"
+env -u DB_URL DB_CONNECTION=mysql DB_DATABASE=zylu_ems_testing \
+    php artisan migrate:fresh --seed --env=testing --force
 ```
 
-For the development database `zylu_ems`, use only additive commands: `php artisan migrate`, then `php artisan db:seed` (idempotent). **Never run `migrate:fresh` against `zylu_ems`.**
+Two further layers enforce this whatever command is typed:
+- **Artisan guard.** `App\Infrastructure\Database\DestructiveCommandGuard` prohibits `migrate:fresh`, `migrate:refresh`, `migrate:reset`, `migrate:rollback` and `db:wipe` unless the **effective** target is MySQL `zylu_ems_testing`. The effective target is `DB_URL` merged into the connection config exactly as Laravel connects. It is re-checked as each command starts. Refused commands print "This command is prohibited from running in this environment." and exit with failure before any connection is made.
+- **PHPUnit.** `phpunit.xml` forces `DB_URL` empty alongside `DB_CONNECTION`/`DB_DATABASE`, and `TestingDatabaseGuard` judges the same effective (URL-merged) target.
+
+For the development database `zylu_ems`, use only `php artisan migrate` and `php artisan db:seed` (see §7 for what re-seeding overwrites). **Never run `migrate:fresh` against `zylu_ems`.** The guard refuses it.
 
 ## 8. Test database
 

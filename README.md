@@ -82,7 +82,12 @@ php artisan migrate              # users, sessions, cache, personal_access_token
 php artisan db:seed              # 8 departments, 60 demo + 8 boundary employees; admin only if SEED_ADMIN_* set
 ```
 
-Both commands are additive and safe to repeat. **Never run `php artisan migrate:fresh` against `zylu_ems`.** It drops every table. Destructive resets belong to the testing database only: `php artisan migrate:fresh --seed --env=testing`.
+**Never run `php artisan migrate:fresh` against `zylu_ems`.** It drops every table, and the built-in guard refuses it: `migrate:fresh`, `migrate:refresh`, `migrate:reset`, `migrate:rollback` and `db:wipe` only run when the effective target is `zylu_ems_testing`. Destructive resets belong to the testing database only, with the target pinned so an inherited `DB_URL` or `DB_DATABASE` cannot redirect it:
+
+```bash
+env -u DB_URL DB_CONNECTION=mysql DB_DATABASE=zylu_ems_testing \
+    php artisan migrate:fresh --seed --env=testing --force
+```
 
 To provision the administrator, set `SEED_ADMIN_EMAIL` and a strong `SEED_ADMIN_PASSWORD` (at least 12 characters, no common words) in your local `backend/.env` before `db:seed`. Weak or default passwords are refused.
 

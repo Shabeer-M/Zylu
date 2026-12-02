@@ -2,6 +2,7 @@
 
 namespace App\Providers;
 
+use App\Infrastructure\Database\DestructiveCommandGuard;
 use DateTimeZone;
 use Illuminate\Support\ServiceProvider;
 use InvalidArgumentException;
@@ -22,6 +23,10 @@ class AppServiceProvider extends ServiceProvider
     public function boot(): void
     {
         $this->assertValidBusinessTimezone();
+
+        if ($this->app->runningInConsole()) {
+            DestructiveCommandGuard::register($this->app->make('config'), $this->app->make('events'));
+        }
     }
 
     /**
