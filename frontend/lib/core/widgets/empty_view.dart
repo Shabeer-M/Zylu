@@ -1,5 +1,9 @@
 import 'package:flutter/material.dart';
 
+import 'app_empty_state.dart';
+
+/// A generic empty state with a custom message and action (the app-wide convenience for
+/// [AppEmptyState] when none of its preset kinds fit).
 class EmptyView extends StatelessWidget {
   const EmptyView({super.key, required this.message, this.action});
 
@@ -7,15 +11,5 @@ class EmptyView extends StatelessWidget {
   final Widget? action;
 
   @override
-  Widget build(BuildContext context) => Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-            Icon(Icons.inbox_outlined, size: 48, color: Theme.of(context).colorScheme.outline),
-            const SizedBox(height: 12),
-            Text(message, textAlign: TextAlign.center),
-            if (action != null) ...[const SizedBox(height: 16), action!],
-          ]),
-        ),
-      );
+  Widget build(BuildContext context) => AppEmptyState(kind: EmptyStateKind.noData, title: message, description: '', action: action);
 }

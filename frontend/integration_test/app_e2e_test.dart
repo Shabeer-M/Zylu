@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
+import 'package:zylu_ems/features/employees/presentation/widgets/employee_card.dart';
+import 'package:zylu_ems/features/employees/presentation/widgets/employee_table.dart';
 import 'package:zylu_ems/main.dart' as app;
 
 /// End-to-end against a locally running, seeded API (TESTING_STRATEGY §6.7, AC-44, AC-45).
@@ -49,8 +51,9 @@ void main() {
     await tester.enterText(find.byKey(const Key('employee-search')), 'BND-CUTOFF');
     await _waitFor(tester, find.text('BND-CUTOFF-MINUS-1D'));
     await _settle(tester);
-    final highlighted = find.ancestor(of: find.text('BND-CUTOFF-MINUS-1D'), matching: find.byType(Card));
-    final notHighlighted = find.ancestor(of: find.text('BND-CUTOFF-PLUS-1D'), matching: find.byType(Card));
+    bool isEntry(Widget w) => w is EmployeeCard || w is EmployeeTableRow;
+    final highlighted = find.ancestor(of: find.text('BND-CUTOFF-MINUS-1D'), matching: find.byWidgetPredicate(isEntry));
+    final notHighlighted = find.ancestor(of: find.text('BND-CUTOFF-PLUS-1D'), matching: find.byWidgetPredicate(isEntry));
     expect(find.descendant(of: highlighted, matching: find.text('More than 5 years')), findsOneWidget);
     expect(find.descendant(of: notHighlighted, matching: find.text('More than 5 years')), findsNothing);
 
@@ -94,12 +97,17 @@ void main() {
     await _settle(tester);
     await tester.tap(find.text('Delete permanently'));
     await _waitFor(tester, find.byKey(const Key('employee-search')));
-    await _waitFor(tester, find.text('No employees match your filters'));
+    await _waitFor(tester, find.text('No results found'));
 
-    // Logout.
-    await tester.tap(find.byTooltip('Account'));
-    await _settle(tester);
-    await tester.tap(find.text('Sign out'));
+    // Logout: the sidebar/rail button on larger screens, the account menu on phones.
+    final signOut = find.byTooltip('Sign out');
+    if (signOut.evaluate().isNotEmpty) {
+      await tester.tap(signOut.first);
+    } else {
+      await tester.tap(find.byTooltip('Account'));
+      await _settle(tester);
+      await tester.tap(find.text('Sign out'));
+    }
     await _waitFor(tester, find.byKey(const Key('login-email')));
   });
 }

@@ -1,6 +1,10 @@
 import 'package:flutter/material.dart';
 
 import '../../../../core/error/failure.dart';
+import '../../../../core/theme/app_animations.dart';
+import '../../../../core/theme/app_spacing.dart';
+import '../../../../core/theme/app_typography.dart';
+import '../../../../core/widgets/app_button.dart';
 
 /// Pagination states (FF-03, FF-12): loading more, a load-more error with retry, an explicit
 /// "Load more" fallback, or the end of the list.
@@ -17,17 +21,21 @@ class LoadMoreFooter extends StatelessWidget {
   Widget build(BuildContext context) {
     Widget child;
     if (isLoading) {
-      child = const SizedBox(height: 32, width: 32, child: CircularProgressIndicator(strokeWidth: 3));
+      child = Semantics(liveRegion: true, label: 'Loading more employees', child: const SizedBox(key: ValueKey('loading'), height: 28, width: 28, child: CircularProgressIndicator(strokeWidth: 3)));
     } else if (failure != null) {
-      child = Column(children: [
-        Text(failure!.message, textAlign: TextAlign.center),
-        TextButton.icon(onPressed: onLoadMore, icon: const Icon(Icons.refresh), label: const Text('Retry')),
+      child = Column(key: const ValueKey('error'), mainAxisSize: MainAxisSize.min, children: [
+        Text(failure!.message, textAlign: TextAlign.center, style: AppTypography.secondary),
+        const SizedBox(height: AppSpacing.sm),
+        AppButton(label: 'Retry', icon: Icons.refresh_rounded, variant: AppButtonVariant.secondary, compact: true, onPressed: onLoadMore),
       ]);
     } else if (hasMore) {
-      child = OutlinedButton(key: const Key('load-more'), onPressed: onLoadMore, child: const Text('Load more'));
+      child = AppButton(key: const Key('load-more'), label: 'Load more', variant: AppButtonVariant.secondary, onPressed: onLoadMore);
     } else {
-      child = Text('$total employee${total == 1 ? '' : 's'}', style: Theme.of(context).textTheme.bodySmall);
+      child = Text('$total employee${total == 1 ? '' : 's'}', key: const ValueKey('end'), style: AppTypography.caption);
     }
-    return Padding(padding: const EdgeInsets.symmetric(vertical: 16), child: Center(child: child));
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: AppSpacing.xl),
+      child: Center(child: AnimatedSwitcher(duration: AppAnimations.of(context, AppAnimations.base), child: child)),
+    );
   }
 }

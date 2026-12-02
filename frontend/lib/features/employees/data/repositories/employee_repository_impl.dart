@@ -4,6 +4,8 @@ import '../../../../core/error/result.dart';
 import '../../../../core/pagination/page.dart';
 import '../../domain/entities/employee.dart';
 import '../../domain/entities/employee_query.dart';
+import '../../domain/entities/employee_summary.dart';
+import '../../domain/entities/employment_status.dart';
 import '../../domain/repositories/employee_repository.dart';
 import '../../domain/entities/employee_draft.dart';
 import '../datasources/employee_remote_data_source.dart';
@@ -18,6 +20,19 @@ class EmployeeRepositoryImpl implements EmployeeRepository {
   Future<Result<Page<Employee>>> getEmployees(EmployeeQuery query, {required int page, int perPage = 20}) => _run(() async {
         final (models, meta) = await _remote.list(query, page: page, perPage: perPage);
         return Page(items: [for (final model in models) model.toEntity()], meta: meta);
+      });
+
+  @override
+  Future<Result<EmployeeSummary>> getSummary() => _run(() async {
+        // Four one-row requests: only the pagination totals are used.
+        Future<int> total(EmployeeQuery query) async => (await _remote.list(query, page: 1, perPage: 1)).$2.total;
+        final totals = await Future.wait([
+          total(const EmployeeQuery()),
+          total(const EmployeeQuery(status: EmploymentStatus.active)),
+          total(const EmployeeQuery(status: EmploymentStatus.inactive)),
+          total(const EmployeeQuery(highlightedOnly: true)),
+        ]);
+        return EmployeeSummary(total: totals[0], active: totals[1], inactive: totals[2], longService: totals[3]);
       });
 
   @override
