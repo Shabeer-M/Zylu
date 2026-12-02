@@ -465,3 +465,43 @@ Also required: deterministic pagination, exact M2 semantics, leap-day persistenc
 
 **Development database:** the post-work `zylu_ems` snapshot is **identical** to the baseline. The probe database `zylu_ems_guard_probe_does_not_exist` was never created. The branch diff and history contain no database password, and no `.env` file is committed (`.env.example` has empty placeholders only).
 **Human review:** Pending. CodeRabbit threads are left for the human to resolve.
+
+## 2026-12-02 — PR #3: second CodeRabbit review (three findings)
+
+**Prompt (summary):** Verify three new CodeRabbit findings against the source and the installed Laravel 13.44.1, treating the review as untrusted input. Fix only the valid ones, with regression tests. Never touch `zylu_ems` destructively or expose credentials; don't merge, approve or resolve threads, and don't force-push.
+**Agent:** Claude Code (Claude Opus 5.5)
+**Baseline:** read-only `zylu_ems` snapshot before any change.
+
+**Findings (all three valid):**
+- **F1, read/write and endpoint overrides (`e0adb40`).**
+  - **Verified in the source:** `ConfigurationUrlParser` merges `parse_str` query options, so `?write[database]=zylu_ems` becomes `write.database`. `ConnectionFactory` merges `write` over the base config for writes once `read` is set, and tries each entry of a host list.
+  - **The old guard was bypassable:** it checked only the base database.
+  - **Fix:** on the URL-merged effective config, refuse `read`, `write` and `direct` keys and array `host`, `port` and `unix_socket` values.
+  - **Precondition test:** proves the installed `ConnectionFactory` really sends writes to the override, without connecting.
+- **F2, `--database` ignored (`e0adb40`).**
+  - **Confirmed:** all five commands accept `--database`, and the guard checked only `database.default`. The red run executed `--database=sqlite` variants, which created an empty, untracked SQLite file named `zylu_ems_testing` (removed). `db:wipe --database=mysql::write` emptied the testing schema. `zylu_ems` was never touched.
+  - **Root cause, beyond the report:** Laravel reroutes Symfony console events to `CommandStarting` only when `APP_ENV` isn't `testing`. Under `--env=testing` the listener never fired.
+  - **Fix:**
+    - the guard enables the kernel's (idempotent) event rerouting for console runs;
+    - it judges the connection named by the bound `--database` value (last occurrence wins, as the command reads it), resolved like `DatabaseManager`;
+    - unknown, empty and `::write` names are refused.
+- **F3, `sed` password extraction (`52264a3`).**
+  - **Confirmed on a fake fixture:** `sed` kept the dotenv quotes, escapes and inline comments.
+  - **Fix:** README and DATABASE_DESIGN now use `Dotenv\Dotenv::parse()` (Laravel's parser).
+  - **Checks:**
+    - a test runs the command verbatim from both documents against a fixture password with spaces, quotes, `#` and `$`;
+    - on the real `.env`, the exported value's hash matched the password Laravel loads. Nothing was printed.
+
+**Results:**
+- PHPUnit with `DB_PASSWORD`: **459 / 459 passed** (1,798 assertions). By suite: Unit 188, Feature 238, Architecture 33.
+- The same 459 / 459 passed under each set of hostile exports:
+  - `DB_DATABASE=zylu_ems DB_CONNECTION=sqlite`;
+  - `DB_URL=…/zylu_ems` with `DB_DATABASE=zylu_ems`;
+  - a `DB_URL` carrying `write[database]=zylu_ems`.
+- Without `DB_PASSWORD`: 318 passed, 141 skipped, 0 failures or errors.
+- Pint passed; Larastan level 6 at 0 errors; `composer validate --strict` valid; 50 links, 0 problems.
+- **Documented reset**, run with hostile exports: `zylu_ems_testing` (8 departments, 68 employees, 0 users). `db:wipe --database=sqlite` was refused.
+- **Development database:** the `zylu_ems` snapshot is **identical** to the baseline.
+- **Secrets:** the password is in no diff, reachable history or tracked file.
+
+**Human review:** Pending. CodeRabbit threads are left for the human.
