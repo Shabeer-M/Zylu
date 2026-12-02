@@ -276,3 +276,79 @@ GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, DROP, INDEX, REFERENCES ON 
 **Deferred Low findings:** L1–L10 from the review (skeleton package name and SQLite create-project script; config referencing removed tables; legacy timezone aliases; skip-forever risk; bare `/api` path; 422 message wording; weak non-API assertion; committed test `APP_KEY`; `composer dev` needs Node; deferred `.env.example` keys).
 **Human review:** Pending re-review of PR #1.
 
+
+## 2026-12-01 — M2: Backend domain and long-service highlighting (`feat/backend-domain-highlighting`)
+
+**Prompt (summary):** M1 merged (PR #1, `1a7b16d`). Implement M2 only: `CalendarDate`, the `Clock` abstraction, `LongServiceHighlightPolicy`, employment status, the employee domain model, value objects, application services with an injected clock and one business date per operation, and tests (test-first). Make Domain and Application guards mandatory (L4). No persistence, APIs, auth or Flutter. **Do not access the development database.**
+**Agent:** Claude Code (Claude Opus 5.5)
+
+**Preconditions:** `origin/main` contains the M1 merge commit `1a7b16d`. Branch created from it and pushed with upstream. A first combined command also tried a read-only snapshot of `zylu_ems`; the permission system blocked it (the task forbids accessing that database) and it was dropped. Nothing in M2 touched `zylu_ems`. The only database access was the test suite's guarded `zylu_ems_testing` connection.
+
+**Implemented:**
+- `Domain/Shared/Time`: `CalendarDate` (integers plus `checkdate()`, explicit Gregorian leap rule, `addYearsClamped` with 29 Feb → 28 Feb, `subYearsRolling` with 29 Feb → 1 Mar, strict `fromString`, years 0001–9999, immutable), `Clock`, `InvalidCalendarDate`.
+- `Domain/Employee`: `EmploymentStatus` (backed enum), `DepartmentRef`, `Employee` (immutable; invariants; no derived fields), `InvalidEmployee`, `LongServiceHighlightPolicy` (`isHighlighted`, `completedYears`, `fifthAnniversary`, `qualifyingJoinedBefore`; pure, with `today` as a parameter). A future joining date is not highlighted and has 0 completed years.
+- `Application`: `Shared/BusinessDate` (reads the clock once per scope, lazily), `Employee/UseCases/AssessLongServiceStatus`, `Employee/DTOs/LongServiceStatus`.
+- `Infrastructure`: `Time/SystemClock` (`CarbonImmutable::now()` converted explicitly to `app.business_timezone`; independent of PHP's default timezone) and `Providers/DomainServiceProvider` (`Clock` singleton, `BusinessDate` scoped, policy singleton), registered in `bootstrap/providers.php`.
+
+**Finding during implementation:** the request-scope feature test failed. A second HTTP request in the same container reused the first request's business date. The Laravel 13 source shows scoped instances are reset only by the queue worker (and by Octane), not by the plain HTTP kernel. PHP-FPM is unaffected (a process per request), but ADR-002 §3 requires one date per request on every runtime. Fix: `DomainServiceProvider` forgets only the `BusinessDate` instance on `RequestHandled`. ADR-002 §3 now has an implementation note correcting the earlier statement.
+
+**L4 (mandatory layers):**
+- `LayerTestCase::requireLayer()` now **fails** instead of skipping.
+- `LayerPresenceTest` requires Domain, Application, Infrastructure and Http, and proves a missing layer raises a real failure, not a skip. A case-only typo (`app/domain`) was replaced by `app/Domian`, because macOS's case-insensitive filesystem resolves `app/domain` to the real directory.
+- The ADR-002 §9 Clock rule is now live: only `BusinessDate` may depend on `Clock` in Domain, Application and Http.
+
+**Tests (written first; 94 failed for missing classes before implementation):**
+- `CalendarDate` tables: invalid strings and parts, Gregorian leap years, clamped and rolling year arithmetic, comparisons, immutability.
+- Policy matrix: 24 hand-computed rows, including all M2 brief examples, exactly 5 years vs 5 years + 1 day, inactive, 29 Feb in non-leap and leap years, 28 Feb evaluated on 29 Feb, century dates, joined today, future joining date, and a 365-day trap.
+- Exhaustive cutoff equivalence: every day 2022–2030 × ±45 days around the boundary, about 299k pairs.
+- Employee invariants. `BusinessDate` memoisation. The use case with one date per operation (`SequenceClock` simulating midnight).
+- `SystemClock` around IST midnight and under three PHP default timezones.
+- Container binding: one date per HTTP request, fresh on the next.
+- L4 and Clock architecture tests.
+
+**Sabotage verification (all restored byte-for-byte):**
+- Moving `app/Domain` away gave an architecture failure: 4 failed, 0 skipped.
+- A `Clock` import in the use case was caught by the Clock rule.
+- Relaxing strict `>` to `>=` failed 7 policy tests.
+- Rolling the cutoff to 28 Feb instead of 1 Mar failed 4 tests, including equivalence.
+
+**Quality issues found and fixed:**
+- Larastan flagged 4 provably tautological test assertions. They were replaced with stronger ones: same captured object, lazy clock read.
+- Pint fixed style in two files.
+
+**Results (final):**
+- PHPUnit: 186 tests. 184 passed and 2 skipped (the connection tests) without `DB_PASSWORD`; **186 of 186 passed, 0 skipped** with it exported (testing database only).
+- The database safety tests (13) pass under hostile `DB_DATABASE=zylu_ems DB_CONNECTION=sqlite` exports.
+- Pint passed; Larastan level 6 at 0 errors; `composer validate --strict` valid.
+- Source inspection: no 365-day or `DateInterval`/`modify`/Carbon arithmetic in `app/`; no framework imports in Domain or Application; the only current-instant read in `app/` is `SystemClock`.
+
+**Deviations from the ROADMAP M2 row (by the M2 brief's exclusions):** no repository interfaces (repositories excluded; contracts come with M3), no `Department` entity (not needed for highlighting; M3/M5), no not-found/duplicate domain exceptions (M6).
+**Deferred Low findings (unchanged):** L1, L2, L3, L5–L10.
+**Human review:** Pending.
+
+## 2026-12-02 — M2: BusinessDate lifecycle audit and hardening
+
+**Audit (requested before the M2 PR):**
+- From the Laravel 13 source: `Kernel::handle()` dispatches `RequestHandled` after its `try`/`catch`, so the original end-of-request reset worked for successful requests and for rendered 4xx/5xx.
+- A scratch probe (outside the repo, 8 tests) confirmed three leak paths in long-lived processes, none reachable by M2 production code:
+  - **E:** an exception escaping the kernel (`withoutExceptionHandling()`) skips `RequestHandled`.
+  - **F:** a date read before the first request is reused by it.
+  - **G:** a termination callback (run after `RequestHandled`) creates an instance that the next request reuses.
+- Also noted: the old listener closed over the base application, which would be the wrong container under Octane.
+- No concrete defect; hardening recommended.
+
+**Hardening (approved by the human):**
+- New `App\Http\Middleware\ResetBusinessDate`. It takes the container and calls only `forgetInstance(BusinessDate::class)`, so it never resolves the date or reads the clock.
+- Registered with `$middleware->prepend(...)` as the **first global middleware**.
+- The `RequestHandled` listener and `boot()` were removed from `DomainServiceProvider`. The queue worker's own per-job scoped flush is unchanged.
+
+**Tests (written first):**
+- `BusinessDateRequestLifecycleTest` (11 tests): the reset is the first global middleware; sequential requests; escaped exception; rendered 500; rendered 422; several use-case calls in one request (one date, one clock read); no date reused across 4 requests; the reset neither creates the date nor reads the clock (lazy); a pre-request read is discarded; a termination-time instance is discarded; termination callbacks see their own request's date.
+- `ResetBusinessDateTest` (unit, 2 tests).
+- Before the fix: the 3 leak tests, the ordering test and the missing-class unit tests failed.
+
+**Correction during implementation:** my first termination test expected request 2 to see `2026-11-30`. A trace showed termination callbacks run while the request's own instance is still alive, so they reuse that request's date. That's correct and consistent. The old design differed only because `RequestHandled` had already discarded the instance. The test was rewritten for the real contamination path: a request that never read the date, whose termination callback creates the instance, which the next request must discard. A second test asserts termination sees its own request's date.
+
+**Sabotage:** with the middleware registration disabled, 10 of 14 lifecycle and binding tests failed, including every leak case. Restored byte-for-byte.
+**Docs:** ADR-002 §3 implementation note rewritten; README structure updated.
+**Human review:** Pending.

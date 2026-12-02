@@ -11,7 +11,7 @@ class ControllersAreThinTest extends LayerTestCase
     #[Test]
     public function controllers_do_not_touch_persistence_directly(): void
     {
-        $controllers = $this->requireLayer('app/Http/Controllers', 'M1');
+        $controllers = $this->requireLayer('app/Http/Controllers');
 
         $this->assertNoViolations(
             LayerRules::violations($controllers, LayerRules::CONTROLLER_FORBIDDEN, self::basePath()),

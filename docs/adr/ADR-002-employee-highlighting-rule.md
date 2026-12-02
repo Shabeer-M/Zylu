@@ -87,6 +87,10 @@ final class BusinessDate
 
 **Scoping.** `Infrastructure/Providers/DomainServiceProvider` registers it with Laravel's `$this->app->scoped(BusinessDate::class, …)`. Laravel creates one instance per request lifecycle and discards scoped instances when the next request, Octane request or queued job begins. Every consumer resolved during a request therefore shares **one** instance, and so one date. The HTTP-specific scoping lives only in Infrastructure. The Domain sees only `CalendarDate` and `Clock`.
 
+> **Implementation note (M2).** Verified in the Laravel 13 source: the framework resets scoped instances only between **queued jobs** (the queue worker flushes them before every job), and Octane between its requests. The plain HTTP kernel does **not**. Under PHP-FPM or `php artisan serve` each request is a fresh process, but a long-lived container handling several requests would reuse a captured date.
+>
+> `App\Http\Middleware\ResetBusinessDate` is therefore registered as the **first global middleware**. It forgets the `BusinessDate` instance at the **start** of every HTTP request, before any other middleware, routing or validation, without resolving it or reading the clock, so the date is still captured lazily, once per request. Resetting at the start also discards instances created by an exception that escaped the kernel, by code that ran before the request, or by a previous request's termination callbacks. Termination callbacks themselves see their own request's date. An earlier end-of-request `RequestHandled` listener was replaced because it missed those three paths. Covered by `Feature\Time\BusinessDateRequestLifecycleTest` and `Unit\Http\ResetBusinessDateTest`.
+
 **Single consumer rule.** Only `BusinessDate` depends on `Clock`. Every other component that needs "today" depends on `BusinessDate`. This is enforced by an architecture test:
 
 | Consumer | Uses |

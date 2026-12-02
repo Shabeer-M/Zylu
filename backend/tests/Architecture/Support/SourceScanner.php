@@ -13,7 +13,8 @@ use SplFileInfo;
  * It uses PHP's own tokenizer instead of regular expressions, so comments never produce
  * false positives. For each file it extracts:
  *  - class references: `use` imports (including grouped and aliased imports), trait uses,
- *    and fully-qualified names written inline (e.g. `\DB::table()` resolves to "DB");
+ *    fully-qualified names written inline (e.g. `\DB::table()` resolves to "DB"), and unqualified
+ *    names in class-name positions, resolved like PHP: import/alias first, else the file's namespace;
  *  - reads of the current time (see currentTimeReads()).
  *
  * Known limitations of static scanning (documented in docs/TESTING_STRATEGY.md §3):
@@ -36,6 +37,12 @@ final class SourceScanner
     private const PARSING_CLOCK_FUNCTIONS = ['strtotime', 'date_create', 'date_create_immutable'];
 
     private const DATETIME_CLASSES = ['DateTime', 'DateTimeImmutable'];
+
+    /** Names in class-name positions that are not classes (special names and built-in types). */
+    private const NON_CLASS_NAMES = [
+        'self', 'static', 'parent', 'int', 'float', 'string', 'bool', 'array', 'callable',
+        'iterable', 'object', 'mixed', 'void', 'never', 'null', 'false', 'true',
+    ];
 
     private const CARBON_CLASSES = [
         'Carbon\\Carbon',
@@ -111,6 +118,16 @@ final class SourceScanner
             if ($token->is(T_NAME_FULLY_QUALIFIED)) {
                 $references[ltrim($token->text, '\\')] ??= $token->line;
             }
+        }
+
+        // Unqualified/relative class names resolve like PHP does: an import or alias first, otherwise
+        // the file's own namespace (so `Clock` inside App\Domain\Shared\Time is that namespace's Clock).
+        $aliases = self::importAliases($tokens);
+        $namespace = self::declaredNamespace($tokens);
+
+        foreach (self::unqualifiedClassNamePositions($tokens) as $index) {
+            $name = self::resolveAgainstNamespace($tokens[$index]->text, $aliases, $namespace);
+            $references[$name] ??= $tokens[$index]->line;
         }
 
         return $references;
@@ -392,6 +409,129 @@ final class SourceScanner
         }
 
         return $statements;
+    }
+
+    /**
+     * @param  list<PhpToken>  $tokens
+     */
+    private static function declaredNamespace(array $tokens): string
+    {
+        foreach ($tokens as $index => $token) {
+            if ($token->is(T_NAMESPACE) && ($tokens[$index + 1] ?? null)?->is([T_STRING, T_NAME_QUALIFIED])) {
+                return $tokens[$index + 1]->text;
+            }
+        }
+
+        return '';
+    }
+
+    /**
+     * Indexes of unqualified or relative names (T_STRING / T_NAME_QUALIFIED) that stand for a class:
+     * after new/extends/implements/instanceof/catch or an attribute opener, before `::`, in a
+     * parameter or property type (a type chain ending in a variable) and in a return type (after `):`).
+     * Declarations, use statements, function calls and constants are not class-name positions.
+     *
+     * @param  list<PhpToken>  $tokens
+     * @return list<int>
+     */
+    private static function unqualifiedClassNamePositions(array $tokens): array
+    {
+        $positions = [];
+        $inHeritageList = false;
+        $count = count($tokens);
+
+        for ($i = 0; $i < $count; $i++) {
+            $token = $tokens[$i];
+
+            if ($token->is([T_EXTENDS, T_IMPLEMENTS])) {
+                $inHeritageList = true;
+            } elseif ($token->text === '{') {
+                $inHeritageList = false;
+            }
+
+            if (! $token->is([T_STRING, T_NAME_QUALIFIED]) || in_array(strtolower($token->text), self::NON_CLASS_NAMES, true)) {
+                continue;
+            }
+
+            $previous = $tokens[$i - 1] ?? null;
+            $next = $tokens[$i + 1] ?? null;
+
+            // A name after `::`, `->` or `?->` is a member (constant, property, method), never a class.
+            if ($previous !== null && $previous->is([T_DOUBLE_COLON, T_OBJECT_OPERATOR, T_NULLSAFE_OBJECT_OPERATOR])) {
+                continue;
+            }
+
+            $isClassName = ($previous !== null && $previous->is([T_NEW, T_EXTENDS, T_IMPLEMENTS, T_INSTANCEOF, T_ATTRIBUTE]))
+                || ($inHeritageList && $previous?->text === ',')
+                || ($previous?->text === '(' && ($tokens[$i - 2] ?? null)?->is(T_CATCH))
+                || ($next !== null && $next->is(T_DOUBLE_COLON))
+                || self::endsInVariable($tokens, $i)
+                || self::isReturnType($tokens, $i);
+
+            if ($isClassName) {
+                $positions[] = $i;
+            }
+        }
+
+        return $positions;
+    }
+
+    /**
+     * True when the tokens after $index continue a type chain (`|`, `&`, `)`, names, `...`)
+     * that ends in a variable: a parameter, promoted-property, property or catch type. A `?` is not
+     * part of the chain: PHP's nullable marker precedes the type, so `X ? $a : $b` is a ternary.
+     *
+     * @param  list<PhpToken>  $tokens
+     */
+    private static function endsInVariable(array $tokens, int $index): bool
+    {
+        for ($j = $index + 1; isset($tokens[$j]); $j++) {
+            if ($tokens[$j]->is(T_VARIABLE)) {
+                return true;
+            }
+
+            if (! ($tokens[$j]->is([T_STRING, T_NAME_QUALIFIED, T_NAME_FULLY_QUALIFIED, T_ELLIPSIS])
+                || in_array($tokens[$j]->text, ['|', '&', ')'], true))) {
+                return false;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * True when the tokens before $index are a return-type chain introduced by `):`.
+     *
+     * @param  list<PhpToken>  $tokens
+     */
+    private static function isReturnType(array $tokens, int $index): bool
+    {
+        for ($j = $index - 1; $j > 0; $j--) {
+            if ($tokens[$j]->text === ':') {
+                return $tokens[$j - 1]->text === ')';
+            }
+
+            if (! ($tokens[$j]->is([T_STRING, T_NAME_QUALIFIED, T_NAME_FULLY_QUALIFIED])
+                || in_array($tokens[$j]->text, ['|', '&', '?'], true))) {
+                return false;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * @param  array<string, string>  $aliases
+     */
+    private static function resolveAgainstNamespace(string $name, array $aliases, string $namespace): string
+    {
+        $segments = explode('\\', $name);
+
+        if (isset($aliases[$segments[0]])) {
+            return implode('\\', [$aliases[$segments[0]], ...array_slice($segments, 1)]);
+        }
+
+        return $namespace === '' ? $name : $namespace.'\\'.$name;
     }
 
     /**

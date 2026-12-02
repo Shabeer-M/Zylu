@@ -46,6 +46,50 @@ class SourceScannerTest extends TestCase
     }
 
     #[Test]
+    public function it_resolves_an_unqualified_name_against_the_files_own_namespace(): void
+    {
+        $references = SourceScanner::classReferences(self::FIXTURES.'/ClockRule/SameNamespaceClockConsumer.php');
+
+        $this->assertArrayHasKey('App\\Domain\\Shared\\Time\\Clock', $references, 'Constructor type and return type use Clock without an import.');
+    }
+
+    #[Test]
+    public function members_and_ternaries_are_not_mistaken_for_class_names(): void
+    {
+        $references = array_keys(SourceScanner::classReferences(self::FIXTURES.'/ClockRule/ClassConstantTernary.php'));
+
+        $this->assertSame(['App\\Domain\\Shared\\Time\\Limits'], $references);
+    }
+
+    #[Test]
+    public function imported_aliases_resolve_to_the_imported_class(): void
+    {
+        $references = SourceScanner::classReferences(self::FIXTURES.'/ClockRule/ImportedAliasClockConsumer.php');
+
+        $this->assertArrayHasKey('App\\Domain\\Shared\\Time\\Clock', $references);
+        $this->assertArrayNotHasKey('Tests\\Architecture\\Fixtures\\ClockRule\\BusinessClock', $references);
+    }
+
+    #[Test]
+    public function an_imported_class_takes_precedence_over_the_files_namespace(): void
+    {
+        $references = SourceScanner::classReferences(self::FIXTURES.'/ClockRule/UnrelatedImportedClockConsumer.php');
+
+        $this->assertArrayHasKey('Vendor\\Scheduling\\Clock', $references);
+        $this->assertArrayNotHasKey('Tests\\Architecture\\Fixtures\\ClockRule\\Clock', $references);
+        $this->assertArrayNotHasKey('App\\Domain\\Shared\\Time\\Clock', $references);
+    }
+
+    #[Test]
+    public function an_unrelated_clock_in_another_namespace_is_not_the_domain_clock(): void
+    {
+        $references = SourceScanner::classReferences(self::FIXTURES.'/ClockRule/UnrelatedLocalClockConsumer.php');
+
+        $this->assertArrayHasKey('Tests\\Architecture\\Fixtures\\ClockRule\\Local\\Clock', $references);
+        $this->assertArrayNotHasKey('App\\Domain\\Shared\\Time\\Clock', $references);
+    }
+
+    #[Test]
     public function it_ignores_comments_strings_closure_use_and_trait_conflict_blocks(): void
     {
         $references = array_keys(SourceScanner::classReferences(self::FIXTURES.'/CleanClass.php'));
