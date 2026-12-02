@@ -79,8 +79,8 @@ class BusinessDateBindingTest extends TestCase
 
         $this->assertSame(1, $clock->reads(), 'The clock is read once per request.');
 
-        // DomainServiceProvider forgets the BusinessDate after every handled request; without that,
-        // a long-lived container (as here) would reuse the first request's date.
+        // ResetBusinessDate (first global middleware) discards the previous request's instance; without
+        // it, a long-lived container (as here) would reuse the first request's date.
         $this->getJson('/api/v1/__test/business-date')
             ->assertOk()
             ->assertJsonPath('injected', '2026-12-01');
