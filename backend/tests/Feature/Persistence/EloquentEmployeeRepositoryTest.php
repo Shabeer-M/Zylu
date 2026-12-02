@@ -187,6 +187,34 @@ class EloquentEmployeeRepositoryTest extends TestCase
         $this->assertSame(1, DB::table('employees')->count());
     }
 
+    /**
+     * PR #3 review, Finding 2: the violated index must come from the driver's own message, not from
+     * SQL-bound values. Both traps put the email index name where a naive substring search finds it.
+     *
+     * @return array<string, array{0: string, 1: string, 2: string, 3: string}>
+     */
+    public static function misleadingDuplicates(): array
+    {
+        return [
+            'email value contains the email index name' => ['ZYL-0001', 'ZYL-0001', 'employees_email_unique@example.com', 'Ananya'],
+            'first name is the email index name' => ['ZYL-0001', 'ZYL-0001', 'second@example.com', 'employees_email_unique'],
+        ];
+    }
+
+    #[Test]
+    #[DataProvider('misleadingDuplicates')]
+    public function a_duplicate_code_is_never_misread_as_a_duplicate_email(string $existingCode, string $newCode, string $newEmail, string $newFirstName): void
+    {
+        $this->repository->create($this->newEmployee(code: $existingCode, email: 'first@example.com'));
+
+        try {
+            $this->repository->create($this->newEmployee(code: $newCode, email: $newEmail, firstName: $newFirstName));
+            $this->fail('A duplicate employee code was accepted.');
+        } catch (DuplicateEmployee $exception) {
+            $this->assertSame(DuplicateEmployee::FIELD_EMPLOYEE_CODE, $exception->field);
+        }
+    }
+
     #[Test]
     public function updating_into_another_employees_code_is_a_duplicate(): void
     {
@@ -419,13 +447,14 @@ class EloquentEmployeeRepositoryTest extends TestCase
         ?string $phone = null,
         ?DepartmentModel $department = null,
         ?int $departmentId = null,
+        string $firstName = 'Ananya',
     ): Employee {
         $department ??= $this->engineering;
 
         return new Employee(
             id: $id,
             employeeCode: $code,
-            firstName: 'Ananya',
+            firstName: $firstName,
             lastName: 'Rao',
             email: $email,
             phone: $phone,
