@@ -404,3 +404,64 @@ Also required: deterministic pagination, exact M2 semantics, leap-day persistenc
 **Database safety:** every migration and seeding command ran against `zylu_ems_testing` only. No command was run against `zylu_ems`, and no credentials changed.
 **Not done (by scope):** `App\Models\User` unchanged (M4); no auth, API endpoints or Flutter.
 **Human review:** Pending.
+
+## 2026-12-02 — PR #3: CodeRabbit review fixes (six findings)
+
+**Prompt (summary):** Address all six CodeRabbit findings on PR #3 after independently verifying each against the branch. Fix only those findings plus the regression tests and documentation they need. Never run destructive commands against `zylu_ems`, don't change credentials, don't merge, don't resolve review threads, and don't force-push.
+**Agent:** Claude Code (Claude Opus 5.5)
+**Baseline:** read-only snapshot of `zylu_ems` (tables, row counts, `CHECKSUM TABLE … EXTENDED`, migration list) before any change.
+
+**Findings, verification and fixes** (each regression test was seen failing before its fix):
+- **F1, Major: destructive resets could be redirected (`0d5546b`).**
+  - **Confirmed, and wider than reported:** an exported `DB_URL` also bypassed the PHPUnit guard. The config named `zylu_ems_testing` while the effective connection was `zylu_ems`.
+  - **Fix:**
+    - `DestructiveCommandGuard` prohibits `migrate:fresh/refresh/reset/rollback` and `db:wipe` unless the effective, URL-merged target is MySQL `zylu_ems_testing`. It is re-checked as each command starts.
+    - `phpunit.xml` forces `DB_URL` empty.
+    - `TestingDatabaseGuard` judges the URL-merged target.
+    - The documented reset pins its target with `env -u DB_URL DB_CONNECTION=mysql DB_DATABASE=zylu_ems_testing`.
+  - **Tests:**
+    - an allow/deny matrix;
+    - subprocess runs of every destructive command under hostile `DB_DATABASE`/`DB_URL`, aimed at a non-existent database, all refused before any connection;
+    - the documented command resolving to `zylu_ems_testing` under hostile variables;
+    - the PHPUnit `DB_URL` probe.
+- **F2: constraint classification read bound values (`c485ebd`).**
+  - **Confirmed:** a duplicate code whose email or first name contained `employees_email_unique` was reported as a duplicate email.
+  - **Fix:** `ConstraintViolation::violatesIndex()` reads only the previous (driver) exception's message, or `''` when there is none. It compares just the trailing `for key '…'` index name.
+  - **Tests:** two trap cases.
+- **F3: admin password trimmed (`77d28b1`).**
+  - **Confirmed:** surrounding spaces were stripped before hashing, and a whitespace-only password was silently treated as unset.
+  - **Fix:** email and name are still trimmed; the password is validated and hashed exactly as configured; whitespace-only passwords are refused explicitly in every environment.
+  - **Tests:** the exact padded password verifies and the trimmed one does not; three whitespace-only cases.
+- **F4: boundary fixtures anchored on the wrong date (`176af2e`).**
+  - **Confirmed:** on 2028-02-29 the "exactly five years" fixture (2023-02-28) was actually highlighted.
+  - **Fix:** every relative fixture derives from `$cutoff = $today->subYearsRolling(5)`:
+    - `BND-CUTOFF` (not highlighted);
+    - `BND-CUTOFF-MINUS-1D` (highlighted);
+    - `BND-CUTOFF-PLUS-1D` (not highlighted);
+    - the cutoff ∓ 1 year (active) and ∓ 3 years (inactive);
+    - the fixed `2020-02-29` joiner.
+  - **Tests:**
+    - all fixtures on both 2026-12-01 and 2028-02-29;
+    - a check that `BND-CUTOFF` equals `qualifyingJoinedBefore()`;
+    - a check that exactly the expected fixtures match the repository filter.
+- **F5: credential probe accepted a skip (`54a0548`).**
+  - **Confirmed:** with the plain-text printer, a skipped child exits 0 and prints no JSON `skipped` count, so the old check passed.
+  - **Fix:** probe outcomes are read from the child's JUnit XML. The probe must report tests=1, assertions=2, skipped=0, failures=0 and errors=0; the no-password case must report skipped=1.
+  - **Tests:** a self-test proving the strict check rejects a skipped probe.
+- **F6: re-seeding described as safe (`6e386f4`).**
+  - **Fix:** README and DATABASE_DESIGN §7 now say that `db:seed` updates matched records in place:
+    - department descriptions and employee fixture fields are replaced;
+    - demo and boundary joining dates are recalculated from the current business date;
+    - the configured admin's name and password are reset.
+
+**Test results (final state):**
+- PHPUnit with `DB_PASSWORD`: **414 / 414 passed** (1,574 assertions).
+- By suite: Unit 188, Feature 193, Architecture 33.
+- Hostile `DB_DATABASE=zylu_ems DB_CONNECTION=sqlite` exports: 414 / 414 passed.
+- Hostile `DB_URL=mysql://127.0.0.1:3306/zylu_ems` plus `DB_DATABASE=zylu_ems` exports: 414 / 414 passed.
+- Without `DB_PASSWORD`: 275 passed, 139 skipped, 0 failures or errors.
+- Pint passed; Larastan level 6 at 0 errors; `composer validate --strict` valid; 50 internal links, 0 problems.
+- **Documented reset:** run once with hostile `DB_DATABASE`/`DB_URL`/`DB_CONNECTION` exported. It targeted `zylu_ems_testing` (5 migrations; 8 departments, 68 employees including 8 boundary, 0 users).
+
+**Development database:** the post-work `zylu_ems` snapshot is **identical** to the baseline. The probe database `zylu_ems_guard_probe_does_not_exist` was never created. The branch diff and history contain no database password, and no `.env` file is committed (`.env.example` has empty placeholders only).
+**Human review:** Pending. CodeRabbit threads are left for the human to resolve.
