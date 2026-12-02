@@ -23,6 +23,8 @@ servers:
   - url: /api/v1
     description: Same origin as this documentation (use for "Try it out").
 tags:
+  - name: Dashboard
+    description: Aggregated figures for the admin dashboard.
   - name: Authentication
     description: Login, logout and the current administrator.
   - name: Employees
@@ -143,6 +145,51 @@ paths:
               examples:
                 me:
                   value: { data: { id: 1, name: HR Admin, email: admin@example.com } }
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /dashboard/summary:
+    get:
+      tags: [Dashboard]
+      operationId: dashboardSummary
+      summary: Dashboard summary
+      description: |
+        One request with every dashboard figure, computed by the backend for a single business date (`meta.as_of`, Asia/Kolkata). `long_service` counts active employees with strictly more than five calendar years of service, using the same rule and cutoff as `GET /employees?highlighted=true`, so the two can never disagree. `recent_employees` are the five most recently joined employees (newest joining date first) with the same fields as the employee resource. The number of queries is fixed and does not grow with the amount of data. Clients must display these numbers and never recompute eligibility.
+      security:
+        - bearerAuth: []
+        - sessionCookie: []
+      responses:
+        '200':
+          description: The dashboard figures.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DashboardSummaryResponse' }
+              examples:
+                summary:
+                  value:
+                    data:
+                      employees: { total: 68, active: 54, inactive: 14, long_service: 34 }
+                      departments: { total: 8 }
+                      recent_employees:
+                        - id: 61
+                          employee_code: ZYL-0061
+                          first_name: Ananya
+                          last_name: Rao
+                          full_name: Ananya Rao
+                          email: ananya.rao@example.com
+                          phone: '+91 98450 12345'
+                          designation: Senior Engineer
+                          department: { id: 3, name: Engineering }
+                          joining_date: '2026-11-20'
+                          status: active
+                          years_of_service: 0
+                          is_highlighted: false
+                          created_at: '2026-11-20T09:00:00Z'
+                          updated_at: '2026-11-20T09:00:00Z'
+                    meta: { as_of: '2026-12-01' }
         '401':
           $ref: '#/components/responses/Unauthenticated'
         '429':
@@ -732,6 +779,36 @@ components:
           required: [as_of]
           properties:
             as_of: { type: string, format: date, description: 'The request''s business date (Asia/Kolkata).' }
+    DashboardSummaryResponse:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          type: object
+          required: [employees, departments, recent_employees]
+          properties:
+            employees:
+              type: object
+              required: [total, active, inactive, long_service]
+              properties:
+                total: { type: integer, minimum: 0 }
+                active: { type: integer, minimum: 0 }
+                inactive: { type: integer, minimum: 0 }
+                long_service: { type: integer, minimum: 0, description: Active employees with strictly more than five calendar years of service (the same set as `is_highlighted`). }
+            departments:
+              type: object
+              required: [total]
+              properties:
+                total: { type: integer, minimum: 0 }
+            recent_employees:
+              type: array
+              maxItems: 5
+              items: { $ref: '#/components/schemas/Employee' }
+        meta:
+          type: object
+          required: [as_of]
+          properties:
+            as_of: { type: string, format: date }
     Pagination:
       type: object
       required: [current_page, per_page, total, last_page, from, to]

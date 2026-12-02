@@ -38,6 +38,14 @@ final class EloquentEmployeeRepository implements EmployeeRepository
         return $model === null ? null : $this->mapper->toEntity($model);
     }
 
+    public function count(EmployeeCriteria $criteria): int
+    {
+        $query = EmployeeModel::query();
+        $this->applyFilters($query, $criteria);
+
+        return $query->count();
+    }
+
     public function paginate(EmployeeCriteria $criteria, PageRequest $page): PaginatedResult
     {
         $query = EmployeeModel::query();

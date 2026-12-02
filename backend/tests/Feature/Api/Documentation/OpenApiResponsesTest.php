@@ -165,6 +165,20 @@ class OpenApiResponsesTest extends TestCase
     }
 
     #[Test]
+    public function the_dashboard_summary_matches_the_documentation(): void
+    {
+        $this->assertDocumented($this->getJson('/api/v1/dashboard/summary'), '/dashboard/summary', 'get', 401);
+
+        $this->signIn();
+        $department = DepartmentModel::factory()->create();
+        EmployeeModel::factory()->count(7)->forDepartment($department)->create();
+
+        $response = $this->getJson('/api/v1/dashboard/summary');
+        $this->assertDocumented($response, '/dashboard/summary', 'get', 200);
+        $this->assertCount(5, $response->json('data.recent_employees'));
+    }
+
+    #[Test]
     public function the_validator_rejects_an_undocumented_property_so_drift_is_caught(): void
     {
         $schema = $this->spec->resolve('#/components/schemas/User');

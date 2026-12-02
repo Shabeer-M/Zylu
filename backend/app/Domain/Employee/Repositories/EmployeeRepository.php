@@ -23,6 +23,9 @@ interface EmployeeRepository
      */
     public function paginate(EmployeeCriteria $criteria, PageRequest $page): PaginatedResult;
 
+    /** The number of employees matching the criteria (one COUNT query; the sort is irrelevant). */
+    public function count(EmployeeCriteria $criteria): int;
+
     /**
      * @throws DuplicateEmployee
      * @throws DepartmentNotFound
