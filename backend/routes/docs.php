@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\Docs\ApiDocumentationController;
+use App\Http\Controllers\Web\WebAppController;
 use Illuminate\Support\Facades\Route;
 
 /*
@@ -19,3 +20,7 @@ Route::prefix('api')->group(function (): void {
         ->where('file', '[A-Za-z0-9._-]+')->name('docs.asset');
     Route::get('openapi.json', [ApiDocumentationController::class, 'specification'])->name('docs.openapi');
 });
+
+// Optional same-origin Flutter web app (config/web_app.php). Without WEB_APP_PATH every path is a plain 404.
+// The pattern keeps /api and /sanctum out of it entirely, so their 404/405 behaviour is untouched.
+Route::get('/{path?}', WebAppController::class)->where('path', '^(?!api(/|$)|sanctum(/|$)).*')->name('web.app');

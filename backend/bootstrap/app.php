@@ -33,6 +33,16 @@ return Application::configure(basePath: dirname(__DIR__))
         // First global middleware: every request starts without a captured business date (ADR-002 §3).
         $middleware->prepend(ResetBusinessDate::class);
 
+        // Behind a TLS-terminating proxy (every managed host) the client's IP and scheme arrive in
+        // X-Forwarded-* headers. They are trusted only from the proxies listed in TRUSTED_PROXIES
+        // ("*" or comma-separated addresses); unset means no proxy is trusted (local development).
+        // Read from the process environment: this file runs before configuration is loaded, so set it
+        // as a real environment variable on the host (docs/DEPLOYMENT.md), not only in a cached .env.
+        $trustedProxies = $_SERVER['TRUSTED_PROXIES'] ?? $_ENV['TRUSTED_PROXIES'] ?? getenv('TRUSTED_PROXIES');
+        if (is_string($trustedProxies) && trim($trustedProxies) !== '') {
+            $middleware->trustProxies(at: trim($trustedProxies) === '*' ? '*' : array_map('trim', explode(',', $trustedProxies)));
+        }
+
         $middleware->api(prepend: [ForceJsonResponse::class]);
 
         // Sanctum SPA authentication: requests from SANCTUM_STATEFUL_DOMAINS get cookies, a session
