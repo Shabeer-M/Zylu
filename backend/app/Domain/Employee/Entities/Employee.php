@@ -8,9 +8,12 @@ use App\Domain\Employee\Enums\EmploymentStatus;
 use App\Domain\Employee\Exceptions\InvalidEmployee;
 use App\Domain\Employee\ValueObjects\DepartmentRef;
 use App\Domain\Shared\Time\CalendarDate;
+use App\Domain\Shared\Time\UtcTimestamp;
+use DateTimeImmutable;
 
 /**
- * An employee as the domain sees it (ARCHITECTURE §3.3). Immutable.
+ * An employee as the domain sees it (ARCHITECTURE §3.3). Immutable; id and timestamps are null
+ * until persisted. Timestamps are UTC (M3 decision D2).
  *
  * It deliberately has no years-of-service or highlight fields: those are derived per request
  * from the joining date, status and business date by LongServiceHighlightPolicy (BR-7).
@@ -28,6 +31,8 @@ final class Employee
         private readonly DepartmentRef $department,
         private readonly CalendarDate $joiningDate,
         private readonly EmploymentStatus $status,
+        private readonly ?DateTimeImmutable $createdAt = null,
+        private readonly ?DateTimeImmutable $updatedAt = null,
     ) {
         if ($id !== null && $id < 1) {
             throw InvalidEmployee::nonPositiveId('employee id', $id);
@@ -46,6 +51,9 @@ final class Employee
         if ($phone !== null && trim($phone) === '') {
             throw InvalidEmployee::blank('phone (use null for no phone)');
         }
+
+        UtcTimestamp::assert($createdAt, 'employee created_at');
+        UtcTimestamp::assert($updatedAt, 'employee updated_at');
     }
 
     /** Null until the employee has been persisted. */
@@ -107,5 +115,15 @@ final class Employee
     public function isActive(): bool
     {
         return $this->status === EmploymentStatus::Active;
+    }
+
+    public function createdAt(): ?DateTimeImmutable
+    {
+        return $this->createdAt;
+    }
+
+    public function updatedAt(): ?DateTimeImmutable
+    {
+        return $this->updatedAt;
     }
 }

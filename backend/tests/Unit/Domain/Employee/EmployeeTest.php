@@ -7,6 +7,7 @@ use App\Domain\Employee\Enums\EmploymentStatus;
 use App\Domain\Employee\Exceptions\InvalidEmployee;
 use App\Domain\Employee\ValueObjects\DepartmentRef;
 use App\Domain\Shared\Time\CalendarDate;
+use DateTimeImmutable;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
@@ -109,6 +110,8 @@ class EmployeeTest extends TestCase
         string $designation = 'Senior Engineer',
         string $joiningDate = '2021-11-30',
         EmploymentStatus $status = EmploymentStatus::Active,
+        ?DateTimeImmutable $createdAt = null,
+        ?DateTimeImmutable $updatedAt = null,
     ): Employee {
         return new Employee(
             id: $id,
@@ -121,6 +124,8 @@ class EmployeeTest extends TestCase
             department: new DepartmentRef(3, 'Engineering'),
             joiningDate: CalendarDate::fromString($joiningDate),
             status: $status,
+            createdAt: $createdAt,
+            updatedAt: $updatedAt,
         );
     }
 }
