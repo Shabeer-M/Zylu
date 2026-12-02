@@ -2,6 +2,9 @@
 
 namespace App\Http\Exceptions;
 
+use App\Application\Auth\Exceptions\InvalidCredentials;
+use App\Application\Auth\Exceptions\TooManyLoginAttempts;
+use App\Application\Auth\Exceptions\Unauthenticated;
 use App\Http\Responses\ApiErrorResponse;
 use Illuminate\Auth\AuthenticationException;
 use Illuminate\Http\Exceptions\HttpResponseException;
@@ -21,9 +24,10 @@ use Throwable;
  * ModelNotFoundException → 404, AuthorizationException → 403 and
  * TokenMismatchException → 419 before render callbacks run.
  *
- * Domain-specific codes (EMPLOYEE_NOT_FOUND, DEPARTMENT_HAS_EMPLOYEES,
- * DUPLICATE_EMPLOYEE, INVALID_CREDENTIALS, ...) are added with their features
- * in M4–M6 as explicit mappings here; Domain exceptions never carry HTTP knowledge.
+ * Feature-specific codes are explicit mappings here, added with their features: M4 maps
+ * InvalidCredentials → 401 INVALID_CREDENTIALS and TooManyLoginAttempts → 429 with
+ * Retry-After; EMPLOYEE_NOT_FOUND, DEPARTMENT_HAS_EMPLOYEES, ... follow in M5–M6.
+ * Domain and Application exceptions never carry HTTP knowledge.
  */
 final class ApiExceptionRenderer
 {
@@ -60,7 +64,17 @@ final class ApiExceptionRenderer
                 $exception->getMessage(),
                 errors: $exception->errors(),
             ),
-            $exception instanceof AuthenticationException => ApiErrorResponse::make(
+            $exception instanceof InvalidCredentials => ApiErrorResponse::make(
+                Response::HTTP_UNAUTHORIZED,
+                'INVALID_CREDENTIALS',
+                'The provided credentials are incorrect.',
+            ),
+            $exception instanceof TooManyLoginAttempts => ApiErrorResponse::make(
+                Response::HTTP_TOO_MANY_REQUESTS,
+                ...self::HTTP_STATUS_ERRORS[Response::HTTP_TOO_MANY_REQUESTS],
+                headers: ['Retry-After' => $exception->retryAfterSeconds],
+            ),
+            $exception instanceof AuthenticationException, $exception instanceof Unauthenticated => ApiErrorResponse::make(
                 Response::HTTP_UNAUTHORIZED,
                 'UNAUTHENTICATED',
                 'Unauthenticated.',

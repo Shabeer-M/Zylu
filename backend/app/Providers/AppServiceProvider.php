@@ -4,7 +4,10 @@ namespace App\Providers;
 
 use App\Infrastructure\Database\DestructiveCommandGuard;
 use DateTimeZone;
+use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Contracts\Console\Kernel as ConsoleKernel;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\ServiceProvider;
 use InvalidArgumentException;
 
@@ -25,6 +28,12 @@ class AppServiceProvider extends ServiceProvider
     {
         $this->assertValidBusinessTimezone();
         $this->assertValidTokenTtl();
+
+        // API_SPECIFICATION §8: 120 requests per minute per authenticated user, else per IP.
+        // (Login has its own failed-attempt limit in the Login use case.)
+        RateLimiter::for('api', fn (Request $request): Limit => Limit::perMinute(120)->by(
+            (string) ($request->user()?->getAuthIdentifier() ?? $request->ip()),
+        ));
 
         if ($this->app->runningInConsole()) {
             DestructiveCommandGuard::register(
