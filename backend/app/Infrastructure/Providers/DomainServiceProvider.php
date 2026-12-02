@@ -4,11 +4,15 @@ declare(strict_types=1);
 
 namespace App\Infrastructure\Providers;
 
+use App\Application\Auth\Contracts\Authenticator;
+use App\Application\Auth\Contracts\LoginAttemptLimiter;
 use App\Application\Shared\BusinessDate;
 use App\Domain\Department\Repositories\DepartmentRepository;
 use App\Domain\Employee\Repositories\EmployeeRepository;
 use App\Domain\Employee\Services\LongServiceHighlightPolicy;
 use App\Domain\Shared\Time\Clock;
+use App\Infrastructure\Auth\CacheLoginAttemptLimiter;
+use App\Infrastructure\Auth\SanctumAuthenticator;
 use App\Infrastructure\Persistence\Repositories\EloquentDepartmentRepository;
 use App\Infrastructure\Persistence\Repositories\EloquentEmployeeRepository;
 use App\Infrastructure\Time\SystemClock;
@@ -36,6 +40,10 @@ final class DomainServiceProvider extends ServiceProvider
         $this->app->singleton(LongServiceHighlightPolicy::class);
 
         $this->app->scoped(EmployeeRepository::class, EloquentEmployeeRepository::class);
+
+        // Not shared: the authenticator reads the current request (session, user, IP).
+        $this->app->bind(Authenticator::class, SanctumAuthenticator::class);
+        $this->app->bind(LoginAttemptLimiter::class, CacheLoginAttemptLimiter::class);
         $this->app->scoped(DepartmentRepository::class, EloquentDepartmentRepository::class);
     }
 }
