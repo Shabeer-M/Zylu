@@ -82,6 +82,14 @@ php artisan migrate              # users, sessions, cache, personal_access_token
 php artisan db:seed              # 8 departments, 60 demo + 8 boundary employees; admin only if SEED_ADMIN_* set
 ```
 
+**Re-running `db:seed` overwrites the demo data; it is not additive.** It creates no duplicate rows, because every seeder upserts by a natural key. But for every record it matches, it **replaces** what is there, including your manual edits:
+- **Departments** (matched by name): the description is reset to the seeded text. A renamed seeded department is created again under its original name.
+- **Demo employees `ZYL-0001`–`ZYL-0060`** (matched by code): every fixture field is replaced (name, email, phone, designation, department, status and joining date). Joining dates are offsets from the current business date, so they move forward each day you re-seed.
+- **Boundary employees `BND-*`** (matched by code): every field is replaced and the joining dates are **recalculated from the current business date's highlight cutoff**, so these rows change whenever you re-seed on a different day.
+- **Administrator** (matched by `SEED_ADMIN_EMAIL`, when configured): the name and password are reset to the configured values.
+
+Rows the seeders don't know about (other codes, departments or users) are left untouched. Seeding can fail with a duplicate error if you've given another record an email that a seeded employee uses. Don't re-seed a database whose demo records you want to keep as edited.
+
 **Never run `php artisan migrate:fresh` against `zylu_ems`.** It drops every table, and the built-in guard refuses it: `migrate:fresh`, `migrate:refresh`, `migrate:reset`, `migrate:rollback` and `db:wipe` only run when the effective target is `zylu_ems_testing`. Destructive resets belong to the testing database only, with the target pinned so an inherited `DB_URL` or `DB_DATABASE` cannot redirect it:
 
 ```bash

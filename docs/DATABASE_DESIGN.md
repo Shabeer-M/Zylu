@@ -154,6 +154,14 @@ Rules:
 
 Factories (`DepartmentModelFactory`, `EmployeeModelFactory`) are also used by tests with explicit dates.
 
+**What re-seeding overwrites (PR #3 review, Finding 6).** Every seeder upserts by a natural key, so repeating `db:seed` never duplicates rows. It is **not additive or harmless**, though: each matched record is **updated in place**, and manual edits to it are lost.
+- **Departments** (by name): descriptions are reset to the seeded text.
+- **`ZYL-0001`–`ZYL-0060`** (by code): all fixture fields are replaced, and joining dates are recomputed as offsets from the current business date.
+- **`BND-*`** (by code): all fields are replaced, and joining dates are recalculated from the current business date's cutoff.
+- **Administrator** (by `SEED_ADMIN_EMAIL`): name and password are reset to the configured values.
+
+Unrelated rows are untouched.
+
 **Seeding commands (M3 decision D4; PR #3 review, Finding 1).** Destructive commands run **only** against the testing schema. The documented reset pins its target explicitly, so an inherited `DB_URL` or `DB_DATABASE` cannot redirect it:
 
 ```bash
@@ -167,7 +175,7 @@ Two further layers enforce this whatever command is typed:
 - **Artisan guard.** `App\Infrastructure\Database\DestructiveCommandGuard` prohibits `migrate:fresh`, `migrate:refresh`, `migrate:reset`, `migrate:rollback` and `db:wipe` unless the **effective** target is MySQL `zylu_ems_testing`. The effective target is `DB_URL` merged into the connection config exactly as Laravel connects. It is re-checked as each command starts. Refused commands print "This command is prohibited from running in this environment." and exit with failure before any connection is made.
 - **PHPUnit.** `phpunit.xml` forces `DB_URL` empty alongside `DB_CONNECTION`/`DB_DATABASE`, and `TestingDatabaseGuard` judges the same effective (URL-merged) target.
 
-For the development database `zylu_ems`, use only `php artisan migrate` and `php artisan db:seed` (see §7 for what re-seeding overwrites). **Never run `migrate:fresh` against `zylu_ems`.** The guard refuses it.
+For the development database `zylu_ems`, use only `php artisan migrate` and `php artisan db:seed` (see "What re-seeding overwrites" above). **Never run `migrate:fresh` against `zylu_ems`.** The guard refuses it.
 
 ## 8. Test database
 
