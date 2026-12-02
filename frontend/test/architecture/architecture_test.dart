@@ -27,4 +27,12 @@ void main() {
   test('shared_preferences is not a dependency (AC-18)', () {
     expect(File('pubspec.yaml').readAsStringSync(), isNot(contains('shared_preferences')));
   });
+
+  test('the employees feature does no date arithmetic to decide highlighting (AC-42, BR-8)', () {
+    final violations = _violations(
+      _dartFiles('lib/features/employees'),
+      RegExp(r'DateTime\.now|\.difference\(|\.subtract\(|\.isBefore\(|\.isAfter\(|Duration\(days|yearsOfService\s*[<>]=?|365'),
+    );
+    expect(violations, isEmpty);
+  });
 }

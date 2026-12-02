@@ -12,6 +12,16 @@ import '../../features/auth/domain/usecases/logout.dart';
 import '../../features/auth/domain/usecases/restore_session.dart';
 import '../../features/auth/presentation/bloc/auth/auth_bloc.dart';
 import '../../features/auth/presentation/bloc/login/login_bloc.dart';
+import '../../features/departments/data/datasources/department_remote_data_source.dart';
+import '../../features/departments/data/repositories/department_repository_impl.dart';
+import '../../features/departments/domain/repositories/department_repository.dart';
+import '../../features/departments/domain/usecases/get_all_departments.dart';
+import '../../features/departments/presentation/bloc/department_options/department_options_bloc.dart';
+import '../../features/employees/data/datasources/employee_remote_data_source.dart';
+import '../../features/employees/data/repositories/employee_repository_impl.dart';
+import '../../features/employees/domain/repositories/employee_repository.dart';
+import '../../features/employees/domain/usecases/get_employees.dart';
+import '../../features/employees/presentation/bloc/employee_list/employee_list_bloc.dart';
 import '../config/app_config.dart';
 import '../network/api_error_mapper.dart';
 import '../network/dio_factory.dart';
@@ -55,4 +65,16 @@ Future<void> configureDependencies(AppConfig config, {bool isWeb = kIsWeb}) asyn
   sl.registerLazySingleton(() => RestoreSession(sl()));
   sl.registerFactory(() => AuthBloc(sl(), sl(), sl(), sl()));
   sl.registerFactory(() => LoginBloc(sl()));
+
+  // departments (read-only)
+  sl.registerLazySingleton(() => DepartmentRemoteDataSource(sl(), sl()));
+  sl.registerLazySingleton<DepartmentRepository>(() => DepartmentRepositoryImpl(sl()));
+  sl.registerLazySingleton(() => GetAllDepartments(sl()));
+  sl.registerFactory(() => DepartmentOptionsBloc(sl()));
+
+  // employees
+  sl.registerLazySingleton(() => EmployeeRemoteDataSource(sl(), sl()));
+  sl.registerLazySingleton<EmployeeRepository>(() => EmployeeRepositoryImpl(sl()));
+  sl.registerLazySingleton(() => GetEmployees(sl()));
+  sl.registerFactory(() => EmployeeListBloc(sl()));
 }

@@ -1,23 +1,28 @@
-import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
 
-import '../../features/auth/presentation/bloc/auth/auth_bloc.dart';
+import '../../features/departments/presentation/bloc/department_options/department_options_bloc.dart';
+import '../../features/employees/presentation/bloc/employee_list/employee_list_bloc.dart';
+import '../../features/employees/presentation/pages/employee_list_page.dart';
+import '../di/injection_container.dart';
 import 'routes.dart';
 
-/// Authenticated routes. (M8: placeholder until the employee screens land in M9/M10.)
+/// Authenticated routes. The ShellRoute scopes one DepartmentOptionsBloc (the complete department
+/// list) to all employee screens (ARCHITECTURE §4.4).
 List<RouteBase> appRoutes() => [
-      GoRoute(
-        path: Routes.employees,
-        builder: (context, state) => Scaffold(
-          appBar: AppBar(title: const Text('Employees'), actions: [
-            IconButton(
-              tooltip: 'Sign out',
-              icon: const Icon(Icons.logout),
-              onPressed: () => context.read<AuthBloc>().add(const AuthLogoutRequested()),
-            ),
-          ]),
-          body: const Center(child: Text('Signed in')),
+      ShellRoute(
+        builder: (context, state, child) => BlocProvider(
+          create: (_) => sl<DepartmentOptionsBloc>()..add(const DepartmentOptionsRequested()),
+          child: child,
         ),
+        routes: [
+          GoRoute(
+            path: Routes.employees,
+            builder: (context, state) => BlocProvider(
+              create: (_) => sl<EmployeeListBloc>()..add(const EmployeeListStarted()),
+              child: const EmployeeListPage(),
+            ),
+          ),
+        ],
       ),
     ];
