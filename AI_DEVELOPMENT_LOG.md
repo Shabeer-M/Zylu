@@ -559,3 +559,50 @@ Also required: deterministic pagination, exact M2 semantics, leap-day persistenc
 
 **Not run:** a live `php artisan serve` smoke test against `zylu_ems`. Logins would write session, cache and token rows, and `zylu_ems` has to stay unchanged. The HTTP flows are covered by the feature tests against `zylu_ems_testing`.
 **Human review:** Pending. Not pushed; no PR.
+
+## 2026-12-02 — M5–M11: departments and employees APIs, Flutter app, release hardening
+
+**Prompt (summary):** Finish the whole system today. M5 and M6 backend APIs, M7–M10 Flutter, and M11 integration and documentation, following the approved specs. Stacked feature branches; no push, PR or merge without instruction. Never reset or wipe `zylu_ems`.
+**Agent:** Claude Code (Claude Opus 5.5)
+
+**Branches** (stacked on `feat/backend-auth`; each branch adds its own commits on top of the one before):
+- **`feat/backend-departments-api` (`62ac64c`):** departments CRUD (API spec §6), and the shared paginated envelope with query-preserving links.
+- **`feat/backend-employees-api` (`0153c88`):** employees CRUD (§5).
+  - `ListEmployees` reads the business date once; the highlighted filter uses the policy cutoff, and `AssessLongServiceStatus` gives `is_highlighted`/`years_of_service` for the same date.
+  - `JoiningDateNotInFuture` uses the Asia/Kolkata business date.
+- **`feat/frontend-foundation` (`0e8dc67`):**
+  - Flutter scaffold for Android, iOS and Web;
+  - fail-fast `AppConfig`;
+  - sealed `Failure`/`Result`, `ApiErrorMapper`;
+  - a Dio factory with a browser adapter and XSRF on web, and bearer tokens on mobile;
+  - theme, shared widgets, the debounce transformer and the DI root;
+  - Android debug-only cleartext for loopback hosts and minSdk 23; iOS `NSAllowsLocalNetworking`.
+- **`feat/frontend-auth` (`be0e27a`):** web cookie sessions (CSRF cookie first, no `device_name`, a token in the response is a `ConfigurationFailure`) and mobile secure-storage tokens with a per-install device name. `AuthBloc` handles session expiry (401), with a go_router redirect that keeps deep links.
+- **`feat/frontend-employee-list` (`a20f6cb`):**
+  - all department pages, with the 20-page cap;
+  - `EmployeeListBloc` (restartable loads, 350 ms debounce, droppable paging);
+  - responsive cards or table, the highlight treatment and badge, and the Inactive chip;
+  - every list state.
+- **`feat/frontend-employee-crud` (`52e03d2`):** detail, create/edit forms with server field errors, and delete with a confirmation naming the employee.
+- **`chore/release-hardening`:** the integration test (`integration_test/app_e2e_test.dart`), app names, README run and test instructions, and this entry.
+
+**Verification:**
+- **Backend:** PHPUnit **613/613** (2,387 assertions); by suite, Unit 204, Feature 375, Architecture 34.
+  - Under each set of hostile exports (`DB_DATABASE`/`DB_CONNECTION`, `DB_URL`, and `DB_URL` with `write[database]`): 613/613.
+  - Without `DB_PASSWORD`: 377 passed, 236 skipped, 0 failures.
+  - Pint passed; Larastan level 6 at 0 errors; `composer validate --strict` valid.
+- **Flutter:** `flutter analyze` reports no issues; `flutter test` **71/71** (core, auth, departments, employees, widgets at 3 viewport sizes, architecture). `flutter build web` succeeded.
+- **Live API smoke test** against `zylu_ems_testing`, seeded by the documented reset with a generated demo admin (password kept only in a mode-600 scratchpad file):
+  - token login, logout and revocation;
+  - CORS preflight with credentials;
+  - CSRF cookie, then cookie login (no token in the response), `me`, logout, then 401;
+  - boundary rows on business date 2026-12-02: `BND-CUTOFF` not highlighted, `BND-CUTOFF-MINUS-1D` highlighted, inactive rows never highlighted;
+  - the web build served on `localhost:8080`, with a deep-link refresh returning the app shell.
+- **Development database:** the `zylu_ems` snapshot is **identical** to the pre-M4 baseline.
+- **Secrets:** neither the database password nor the demo admin password is in any history, tracked file or working tree file.
+
+**Blocked / not run:**
+- **Chrome integration test:** fetching a chromedriver to match Chrome 158 was denied by the permission system, so the Chrome integration run wasn't executed.
+- **Android emulator:** the system image download filled the disk. **The disk is full:** about 228 GB used, under 1 GB free. Gradle (APK build) and the emulator failed with ENOSPC. To keep MySQL and the session working, I removed the system image and AVD I had downloaded, plus the regenerable `frontend/build`. No user files were touched. The Android E2E needs roughly 8 GB free.
+- **iOS:** not verified (no Xcode).
+**Human review:** Pending. Nothing pushed.

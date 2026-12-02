@@ -1,6 +1,10 @@
 # Zylu Employee Management System
 
-> **Status:** M1 and M2 are merged. **M3 (backend persistence)** is on `feat/backend-persistence`, awaiting review.
+> **Status:** M1–M3 are merged.
+> - **M4–M11** (authentication, the departments and employees APIs, and the complete Flutter app) are on stacked feature branches ending at `chore/release-hardening`, awaiting review.
+> - **Verified:** backend tests, Flutter tests and a live API smoke test.
+> - **Not yet run end to end:** the Flutter UI in Chrome and on the Android emulator; see §8 and §12.
+> - **iOS:** configured but not verified (no Xcode).
 
 A Flutter (Android, iOS, Web) + Laravel 13 + MySQL employee directory. **Active employees with more than five calendar years of service are highlighted in green**, with an accessible "More than 5 years" badge. The backend owns the rule. See [ADR-002](docs/adr/ADR-002-employee-highlighting-rule.md).
 
@@ -161,7 +165,44 @@ backend/
 **Long-service rule (ADR-002):** an employee is highlighted iff they are `active` **and** the business date (Asia/Kolkata) is strictly after their fifth calendar anniversary. A 29 February joiner's anniversary is 28 February in non-leap years. The database filter cutoff (M6) is `today − 5 years`, with 29 February rolling to 1 March. Persistence is in place (M3); the API arrives in M5–M6.
 
 ## 7. Frontend setup
-_TBD (M7):_ `flutter pub get` → run with `--dart-define-from-file=config/dev.<platform>.json`. Notes for the Android emulator (`10.0.2.2`), iOS simulator, Web (`--web-port=8080`) and physical devices (`adb reverse`).
+
+Flutter 3.47 / Dart 3.13 (from `frontend/`). The API must be running on port 8000 (§6). Configuration comes only from `--dart-define-from-file`; the app stops at startup if it's missing (PLATFORM_CONFIGURATION §3).
+
+```bash
+cd frontend
+flutter pub get
+
+# Web (Chrome). Fixed port 8080, and always open http://localhost:8080 (not 127.0.0.1),
+# so the session cookie is same-site.
+flutter run -d chrome --web-port=8080 --dart-define-from-file=config/dev.web.json
+
+# Android emulator (the API is reached through 10.0.2.2)
+flutter run -d emulator-5554 --dart-define-from-file=config/dev.android.json
+
+# Physical Android device over USB, with no IP address needed
+adb reverse tcp:8000 tcp:8000
+flutter run -d <device-id> --dart-define-from-file=config/dev.android-device.json
+
+# iOS simulator: configured, NOT verified here (requires Xcode)
+flutter run -d "iPhone 16" --dart-define-from-file=config/dev.ios.json
+```
+
+**Backend `.env` for the web client:** `SANCTUM_STATEFUL_DOMAINS=localhost:8080` and `CORS_ALLOWED_ORIGINS=http://localhost:8080`.
+
+**How each client authenticates:**
+- **Web:** Sanctum cookie session with CSRF. The web client never sends `device_name`, never stores a token, and treats a token in the login response as a misconfiguration.
+- **Android and iOS:** bearer tokens kept only in the Keychain or Keystore (`flutter_secure_storage`), with a stable per-install `device_name`.
+
+**Highlighting:** the app shows the API's `is_highlighted` and `years_of_service`. It never computes them; an architecture test forbids date arithmetic in the employees feature.
+
+**What the app does:**
+- login, with the session restored on start;
+- an employee list with debounced search, status, department and "More than 5 years" filters, sorting, infinite scroll and a "Load more" fallback, and pull to refresh;
+- cards on phones and tablets, and a table on wide screens;
+- details, create and edit (server field errors are shown on their fields), and permanent delete after confirmation;
+- logout;
+- a return to login with a message on any 401;
+- deep links that survive a browser refresh.
 
 ## 8. Running tests
 
@@ -187,7 +228,20 @@ composer validate --strict
 - Architecture guards are **mandatory**: a missing Domain, Application, Infrastructure or Http layer fails the suite. Nothing is skipped for a missing directory.
 - In agent environments, `laravel/pao` prints PHPUnit results as compact JSON. In a normal terminal, output is the standard PHPUnit format.
 
-Flutter: _TBD (M7)._ Strategy: [docs/TESTING_STRATEGY.md](docs/TESTING_STRATEGY.md).
+Flutter (from `frontend/`):
+
+```bash
+flutter analyze                       # lints, must report no issues
+flutter test                          # unit, BLoC, widget and architecture tests (host)
+
+# End-to-end against a running, seeded API with a provisioned administrator:
+# login → highlighted boundary rows → create → edit → delete → logout.
+# Credentials are passed on the command line only and are never committed.
+flutter test integration_test -d emulator-5554 --dart-define-from-file=config/dev.android.json \
+  --dart-define=E2E_ADMIN_EMAIL=admin@example.com --dart-define=E2E_ADMIN_PASSWORD='…'
+```
+
+For a disposable end-to-end environment, seed the **testing** schema with the documented reset command (§6), with `SEED_ADMIN_EMAIL` and `SEED_ADMIN_PASSWORD` exported. Then serve the API with `DB_DATABASE=zylu_ems_testing`. This leaves your development data untouched. Strategy: [docs/TESTING_STRATEGY.md](docs/TESTING_STRATEGY.md).
 
 ## 9. API reference
 [docs/API_SPECIFICATION.md](docs/API_SPECIFICATION.md). Base path `/api/v1`.
@@ -202,4 +256,8 @@ Built with Claude Code as the primary coding agent under specification-driven de
 - Single Administrator role by design. No registration, as accounts are seeded or operator-provisioned.
 - Departments are managed through the API. The Flutter app uses them read-only.
 - **iOS:** a supported target platform, but **not verified** in this assessment. Xcode was not available, so iOS verification is pending an environment with Xcode installed.
-- _TBD (M11):_ contains-search is not full-text, and so on.
+- **Search:** contains-search uses `LIKE` (fine for about 10k rows; FULLTEXT is the upgrade path).
+- **Tokens:** they last 7 days with no refresh token, so mobile users sign in again after expiry.
+- **Failed-login limit:** it is per email + IP, so password spraying across many emails is limited only per email. Behind a proxy, configure trusted proxies.
+- **Web end to end:** the Chrome integration run needs a chromedriver matching the installed Chrome, which wasn't available in this environment. The web flows were verified at the API level (CORS, CSRF cookie, session login and logout) and by widget tests.
+- **Re-seeding:** it overwrites the demo data (§6). Never run `migrate:fresh` on the development database; the guard refuses it.
