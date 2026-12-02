@@ -14,4 +14,17 @@ abstract final class DateDisplay {
     final parts = value.split('-').map(int.parse).toList();
     return DateTime.utc(parts[0], parts[1], parts[2]);
   }
+
+  /// The device's local date, only to bound the date picker. The API re-validates against the
+  /// Asia/Kolkata business date and decides everything else (BR-10, AC-42).
+  static DateTime deviceToday() {
+    final now = DateTime.now();
+    return DateTime.utc(now.year, now.month, now.day);
+  }
+
+  /// The date picker's starting date: the chosen date, unless it lies after the device's today.
+  static DateTime pickerInitialDate(DateTime? chosen) {
+    final today = deviceToday();
+    return chosen != null && !chosen.isAfter(today) ? chosen : today;
+  }
 }

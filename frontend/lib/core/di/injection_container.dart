@@ -20,7 +20,13 @@ import '../../features/departments/presentation/bloc/department_options/departme
 import '../../features/employees/data/datasources/employee_remote_data_source.dart';
 import '../../features/employees/data/repositories/employee_repository_impl.dart';
 import '../../features/employees/domain/repositories/employee_repository.dart';
+import '../../features/employees/domain/usecases/create_employee.dart';
+import '../../features/employees/domain/usecases/delete_employee.dart';
+import '../../features/employees/domain/usecases/get_employee.dart';
 import '../../features/employees/domain/usecases/get_employees.dart';
+import '../../features/employees/domain/usecases/update_employee.dart';
+import '../../features/employees/presentation/bloc/employee_detail/employee_detail_bloc.dart';
+import '../../features/employees/presentation/bloc/employee_form/employee_form_bloc.dart';
 import '../../features/employees/presentation/bloc/employee_list/employee_list_bloc.dart';
 import '../config/app_config.dart';
 import '../network/api_error_mapper.dart';
@@ -76,5 +82,11 @@ Future<void> configureDependencies(AppConfig config, {bool isWeb = kIsWeb}) asyn
   sl.registerLazySingleton(() => EmployeeRemoteDataSource(sl(), sl()));
   sl.registerLazySingleton<EmployeeRepository>(() => EmployeeRepositoryImpl(sl()));
   sl.registerLazySingleton(() => GetEmployees(sl()));
+  sl.registerLazySingleton(() => GetEmployee(sl()));
+  sl.registerLazySingleton(() => CreateEmployee(sl()));
+  sl.registerLazySingleton(() => UpdateEmployee(sl()));
+  sl.registerLazySingleton(() => DeleteEmployee(sl()));
   sl.registerFactory(() => EmployeeListBloc(sl()));
+  sl.registerFactoryParam<EmployeeDetailBloc, int, void>((id, _) => EmployeeDetailBloc(sl(), sl(), employeeId: id));
+  sl.registerFactoryParam<EmployeeFormBloc, int?, void>((id, _) => EmployeeFormBloc(sl(), sl(), sl(), employeeId: id));
 }
