@@ -78,27 +78,42 @@ class SeederTest extends TestCase
     }
 
     /**
-     * @return array<string, array{0: string, 1: string, 2: string, 3: bool}>
+     * PR #3 review, Finding 4: every boundary fixture derives from the database cutoff
+     * today.subYearsRolling(5) (ADR-002 §4), so the seeded joining date of BND-CUTOFF is the
+     * first date that is NOT highlighted and the day before it is the last that is.
+     *
+     * @return array<string, array{0: string, 1: string, 2: string, 3: string, 4: bool}>
      */
     public static function boundaryEmployees(): array
     {
-        // code => joining date, status, highlighted on 2026-12-01
+        // business date, code => joining date, status, highlighted on that business date
         return [
-            'exactly five years' => ['BND-EXACT-5Y', '2021-12-01', 'active', false],
-            'five years and one day' => ['BND-5Y-PLUS-1D', '2021-11-30', 'active', true],
-            'one day short of five years' => ['BND-5Y-MINUS-1D', '2021-12-02', 'active', false],
-            'six years' => ['BND-6Y', '2020-12-01', 'active', true],
-            'four years' => ['BND-4Y', '2022-12-01', 'active', false],
-            'inactive eight years' => ['BND-INACTIVE-8Y', '2018-12-01', 'inactive', false],
-            'inactive two years' => ['BND-INACTIVE-2Y', '2024-12-01', 'inactive', false],
-            'fixed leap-day joiner' => ['BND-LEAP-DAY', '2020-02-29', 'active', true],
+            '2026-12-01 cutoff' => ['2026-12-01', 'BND-CUTOFF', '2021-12-01', 'active', false],
+            '2026-12-01 cutoff - 1 day' => ['2026-12-01', 'BND-CUTOFF-MINUS-1D', '2021-11-30', 'active', true],
+            '2026-12-01 cutoff + 1 day' => ['2026-12-01', 'BND-CUTOFF-PLUS-1D', '2021-12-02', 'active', false],
+            '2026-12-01 cutoff - 1 year' => ['2026-12-01', 'BND-CUTOFF-MINUS-1Y', '2020-12-01', 'active', true],
+            '2026-12-01 cutoff + 1 year' => ['2026-12-01', 'BND-CUTOFF-PLUS-1Y', '2022-12-01', 'active', false],
+            '2026-12-01 inactive, cutoff - 3 years' => ['2026-12-01', 'BND-INACTIVE-OLD', '2018-12-01', 'inactive', false],
+            '2026-12-01 inactive, cutoff + 3 years' => ['2026-12-01', 'BND-INACTIVE-NEW', '2024-12-01', 'inactive', false],
+            '2026-12-01 fixed leap-day joiner' => ['2026-12-01', 'BND-LEAP-DAY', '2020-02-29', 'active', true],
+
+            // 29 Feb business date: the rolling cutoff is 1 March, not the clamped 28 February.
+            '2028-02-29 cutoff' => ['2028-02-29', 'BND-CUTOFF', '2023-03-01', 'active', false],
+            '2028-02-29 cutoff - 1 day' => ['2028-02-29', 'BND-CUTOFF-MINUS-1D', '2023-02-28', 'active', true],
+            '2028-02-29 cutoff + 1 day' => ['2028-02-29', 'BND-CUTOFF-PLUS-1D', '2023-03-02', 'active', false],
+            '2028-02-29 cutoff - 1 year' => ['2028-02-29', 'BND-CUTOFF-MINUS-1Y', '2022-03-01', 'active', true],
+            '2028-02-29 cutoff + 1 year' => ['2028-02-29', 'BND-CUTOFF-PLUS-1Y', '2024-03-01', 'active', false],
+            '2028-02-29 inactive, cutoff - 3 years' => ['2028-02-29', 'BND-INACTIVE-OLD', '2020-03-01', 'inactive', false],
+            '2028-02-29 inactive, cutoff + 3 years' => ['2028-02-29', 'BND-INACTIVE-NEW', '2026-03-01', 'inactive', false],
+            '2028-02-29 fixed leap-day joiner' => ['2028-02-29', 'BND-LEAP-DAY', '2020-02-29', 'active', true],
         ];
     }
 
     #[Test]
     #[DataProvider('boundaryEmployees')]
-    public function boundary_employees_are_relative_to_the_business_date(string $code, string $joining, string $status, bool $highlighted): void
+    public function boundary_employees_are_derived_from_the_highlight_cutoff(string $today, string $code, string $joining, string $status, bool $highlighted): void
     {
+        $this->useBusinessDate($today);
         $this->seed(DepartmentSeeder::class);
         $this->seed(BoundaryEmployeeSeeder::class);
 
@@ -110,20 +125,38 @@ class SeederTest extends TestCase
         $this->assertSame($highlighted, (new LongServiceHighlightPolicy)->isHighlighted(
             EmploymentStatus::from($row->status),
             CalendarDate::fromString($row->joining_date),
-            CalendarDate::fromString('2026-12-01'),
+            CalendarDate::fromString($today),
         ));
     }
 
-    #[Test]
-    public function boundary_seeding_is_idempotent_and_works_when_the_business_date_is_29_february(): void
+    /**
+     * @return array<string, array{0: string}>
+     */
+    public static function businessDates(): array
     {
-        $this->useBusinessDate('2028-02-29');
+        return ['ordinary day' => ['2026-12-01'], '29 February' => ['2028-02-29']];
+    }
+
+    #[Test]
+    #[DataProvider('businessDates')]
+    public function the_cutoff_fixture_is_the_repository_filter_cutoff_and_seeding_is_idempotent(string $today): void
+    {
+        $this->useBusinessDate($today);
         $this->seed(DepartmentSeeder::class);
         $this->seed(BoundaryEmployeeSeeder::class);
         $this->seed(BoundaryEmployeeSeeder::class);
 
+        $cutoff = (new LongServiceHighlightPolicy)->qualifyingJoinedBefore(CalendarDate::fromString($today))->toString();
+
         $this->assertSame(8, DB::table('employees')->where('employee_code', 'like', 'BND-%')->count());
-        $this->assertSame('2023-02-28', DB::table('employees')->where('employee_code', 'BND-EXACT-5Y')->value('joining_date'), 'Five calendar years back with the 29 Feb clamp.');
+        $this->assertSame($cutoff, DB::table('employees')->where('employee_code', 'BND-CUTOFF')->value('joining_date'));
+        $this->assertSame(
+            ['BND-CUTOFF-MINUS-1D', 'BND-CUTOFF-MINUS-1Y', 'BND-LEAP-DAY'],
+            DB::table('employees')->where('employee_code', 'like', 'BND-%')
+                ->where('status', 'active')->where('joining_date', '<', $cutoff)
+                ->orderBy('employee_code')->pluck('employee_code')->all(),
+            'Exactly the fixtures before the cutoff match the highlighted=true filter.',
+        );
     }
 
     #[Test]

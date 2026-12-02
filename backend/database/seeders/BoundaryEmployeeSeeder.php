@@ -13,10 +13,20 @@ use Illuminate\Database\Seeder;
 use RuntimeException;
 
 /**
- * Highlighting boundary cases computed from the business date (DATABASE_DESIGN §7), so the demo
- * stays correct whenever it is seeded, plus a fixed 29 February joiner. Idempotent (matched by code).
- * Calendar years use CalendarDate::addYearsClamped (the M2 anniversary rule); only the
- * one-day offsets use plain day arithmetic.
+ * Highlighting boundary cases (DATABASE_DESIGN §7), recomputed from the business date on every
+ * run so the demo stays correct whenever it is seeded, plus a fixed 29 February joiner.
+ * Idempotent: rows are matched by employee code and overwritten.
+ *
+ * Every relative fixture derives from the database cutoff `$today->subYearsRolling(5)`
+ * (ADR-002 §4; the same value as LongServiceHighlightPolicy::qualifyingJoinedBefore()):
+ * an active employee is highlighted exactly when joining_date < cutoff. So:
+ * - BND-CUTOFF           joined ON the cutoff: the first date that is NOT highlighted;
+ * - BND-CUTOFF-MINUS-1D  the day before: the last date that IS highlighted;
+ * - BND-CUTOFF-PLUS-1D   the day after: not highlighted.
+ * The cutoff is not always the exact fifth anniversary: on 29 February it is 1 March five years
+ * earlier (rolling), so 28 February five years earlier is already highlighted.
+ * Year offsets from the cutoff use CalendarDate::addYearsClamped; one-day offsets use plain day
+ * arithmetic.
  */
 class BoundaryEmployeeSeeder extends Seeder
 {
@@ -25,17 +35,16 @@ class BoundaryEmployeeSeeder extends Seeder
         $departmentId = DepartmentModel::query()->where('name', 'Human Resources')->value('id')
             ?? throw new RuntimeException('Seed departments first (DepartmentSeeder).');
 
-        $today = $businessDate->today();
-        $exactlyFiveYears = $today->addYearsClamped(-5);
+        $cutoff = $businessDate->today()->subYearsRolling(5);
 
         $cases = [
-            'BND-EXACT-5Y' => ['Exactly', 'FiveYears', $exactlyFiveYears->toString(), EmploymentStatus::Active],
-            'BND-5Y-PLUS-1D' => ['FiveYears', 'PlusOneDay', $this->shiftDays($exactlyFiveYears, -1), EmploymentStatus::Active],
-            'BND-5Y-MINUS-1D' => ['FiveYears', 'MinusOneDay', $this->shiftDays($exactlyFiveYears, 1), EmploymentStatus::Active],
-            'BND-6Y' => ['Six', 'Years', $today->addYearsClamped(-6)->toString(), EmploymentStatus::Active],
-            'BND-4Y' => ['Four', 'Years', $today->addYearsClamped(-4)->toString(), EmploymentStatus::Active],
-            'BND-INACTIVE-8Y' => ['Inactive', 'EightYears', $today->addYearsClamped(-8)->toString(), EmploymentStatus::Inactive],
-            'BND-INACTIVE-2Y' => ['Inactive', 'TwoYears', $today->addYearsClamped(-2)->toString(), EmploymentStatus::Inactive],
+            'BND-CUTOFF' => ['Cutoff', 'NotHighlighted', $cutoff->toString(), EmploymentStatus::Active],
+            'BND-CUTOFF-MINUS-1D' => ['CutoffMinusDay', 'Highlighted', $this->shiftDays($cutoff, -1), EmploymentStatus::Active],
+            'BND-CUTOFF-PLUS-1D' => ['CutoffPlusDay', 'NotHighlighted', $this->shiftDays($cutoff, 1), EmploymentStatus::Active],
+            'BND-CUTOFF-MINUS-1Y' => ['CutoffMinusYear', 'Highlighted', $cutoff->addYearsClamped(-1)->toString(), EmploymentStatus::Active],
+            'BND-CUTOFF-PLUS-1Y' => ['CutoffPlusYear', 'NotHighlighted', $cutoff->addYearsClamped(1)->toString(), EmploymentStatus::Active],
+            'BND-INACTIVE-OLD' => ['Inactive', 'LongService', $cutoff->addYearsClamped(-3)->toString(), EmploymentStatus::Inactive],
+            'BND-INACTIVE-NEW' => ['Inactive', 'ShortService', $cutoff->addYearsClamped(3)->toString(), EmploymentStatus::Inactive],
             'BND-LEAP-DAY' => ['Leap', 'DayJoiner', '2020-02-29', EmploymentStatus::Active],
         ];
 
