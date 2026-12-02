@@ -5,6 +5,10 @@ namespace App\Http\Exceptions;
 use App\Application\Auth\Exceptions\InvalidCredentials;
 use App\Application\Auth\Exceptions\TooManyLoginAttempts;
 use App\Application\Auth\Exceptions\Unauthenticated;
+use App\Domain\Department\Exceptions\DepartmentHasEmployees;
+use App\Domain\Department\Exceptions\DepartmentNotFound;
+use App\Domain\Department\Exceptions\DuplicateDepartment;
+use App\Domain\Shared\Pagination\InvalidPageRequest;
 use App\Http\Responses\ApiErrorResponse;
 use Illuminate\Auth\AuthenticationException;
 use Illuminate\Http\Exceptions\HttpResponseException;
@@ -73,6 +77,21 @@ final class ApiExceptionRenderer
                 Response::HTTP_TOO_MANY_REQUESTS,
                 ...self::HTTP_STATUS_ERRORS[Response::HTTP_TOO_MANY_REQUESTS],
                 headers: ['Retry-After' => $exception->retryAfterSeconds],
+            ),
+            $exception instanceof DepartmentNotFound => ApiErrorResponse::make(
+                Response::HTTP_NOT_FOUND, 'DEPARTMENT_NOT_FOUND', 'Department not found.',
+            ),
+            $exception instanceof DepartmentHasEmployees => ApiErrorResponse::make(
+                Response::HTTP_CONFLICT, 'DEPARTMENT_HAS_EMPLOYEES', 'The department still has employees and cannot be deleted.',
+            ),
+            // Validation normally reports a taken name; this is the race backstop, in the same 422 shape.
+            $exception instanceof DuplicateDepartment => ApiErrorResponse::make(
+                Response::HTTP_UNPROCESSABLE_ENTITY, 'VALIDATION_FAILED', 'The name has already been taken.',
+                errors: ['name' => ['The name has already been taken.']],
+            ),
+            $exception instanceof InvalidPageRequest => ApiErrorResponse::make(
+                Response::HTTP_UNPROCESSABLE_ENTITY, 'VALIDATION_FAILED', 'The page is out of range.',
+                errors: ['page' => ['The page is out of range.']],
             ),
             $exception instanceof AuthenticationException, $exception instanceof Unauthenticated => ApiErrorResponse::make(
                 Response::HTTP_UNAUTHORIZED,

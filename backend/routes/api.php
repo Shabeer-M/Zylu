@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\Api\V1\AuthController;
+use App\Http\Controllers\Api\V1\DepartmentController;
 use Illuminate\Support\Facades\Route;
 
 /*
@@ -22,5 +23,13 @@ Route::prefix('v1')->name('api.v1.')->group(function (): void {
     Route::middleware(['auth:sanctum', 'throttle:api'])->group(function (): void {
         Route::post('auth/logout', [AuthController::class, 'logout'])->name('auth.logout');
         Route::get('auth/me', [AuthController::class, 'me'])->name('auth.me');
+
+        Route::controller(DepartmentController::class)->prefix('departments')->name('departments.')->group(function (): void {
+            Route::get('/', 'index')->name('index');
+            Route::post('/', 'store')->name('store');
+            Route::get('{department}', 'show')->whereNumber('department')->name('show');
+            Route::put('{department}', 'update')->whereNumber('department')->name('update');
+            Route::delete('{department}', 'destroy')->whereNumber('department')->name('destroy');
+        });
     });
 });

@@ -3,6 +3,10 @@
 use App\Application\Auth\Exceptions\InvalidCredentials;
 use App\Application\Auth\Exceptions\TooManyLoginAttempts;
 use App\Application\Auth\Exceptions\Unauthenticated;
+use App\Domain\Department\Exceptions\DepartmentHasEmployees;
+use App\Domain\Department\Exceptions\DepartmentNotFound;
+use App\Domain\Department\Exceptions\DuplicateDepartment;
+use App\Domain\Shared\Pagination\InvalidPageRequest;
 use App\Http\Exceptions\ApiExceptionRenderer;
 use App\Http\Middleware\ForceJsonResponse;
 use App\Http\Middleware\RejectBearerTokensOnStatefulRequests;
@@ -30,9 +34,12 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->api(append: [RejectBearerTokensOnStatefulRequests::class]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
-        // Expected authentication outcomes, rendered as 401/429; failures are logged by the
-        // authenticator and limiter with an email hash only, never as error reports.
-        $exceptions->dontReport([InvalidCredentials::class, TooManyLoginAttempts::class, Unauthenticated::class]);
+        // Expected outcomes rendered as 4xx envelopes, not error reports (authentication failures
+        // are logged by the authenticator and limiter with an email hash only).
+        $exceptions->dontReport([
+            InvalidCredentials::class, TooManyLoginAttempts::class, Unauthenticated::class,
+            DepartmentNotFound::class, DepartmentHasEmployees::class, DuplicateDepartment::class, InvalidPageRequest::class,
+        ]);
 
         $exceptions->shouldRenderJsonWhen(
             fn (Request $request) => $request->is('api/*') || $request->expectsJson(),
