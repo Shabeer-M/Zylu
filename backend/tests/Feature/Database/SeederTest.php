@@ -1,0 +1,233 @@
+<?php
+
+namespace Tests\Feature\Database;
+
+use App\Application\Shared\BusinessDate;
+use App\Domain\Employee\Enums\EmploymentStatus;
+use App\Domain\Employee\Services\LongServiceHighlightPolicy;
+use App\Domain\Shared\Time\CalendarDate;
+use App\Domain\Shared\Time\Clock;
+use App\Models\User;
+use Database\Seeders\AdminUserSeeder;
+use Database\Seeders\BoundaryEmployeeSeeder;
+use Database\Seeders\DatabaseSeeder;
+use Database\Seeders\DepartmentSeeder;
+use Database\Seeders\EmployeeSeeder;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\Test;
+use RuntimeException;
+use Tests\Support\Clock\FixedClock;
+use Tests\TestCase;
+
+/**
+ * DATABASE_DESIGN §7 seeders, run only against zylu_ems_testing (M3 decision D4).
+ */
+class SeederTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private const STRONG_PASSWORD = 'Correct-Horse-Battery-42';
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        $this->useBusinessDate('2026-12-01');
+    }
+
+    #[Test]
+    public function the_department_seeder_creates_the_eight_departments_idempotently(): void
+    {
+        $this->seed(DepartmentSeeder::class);
+        $this->seed(DepartmentSeeder::class);
+
+        $this->assertSame(
+            ['Design', 'Engineering', 'Finance', 'Human Resources', 'Marketing', 'Operations', 'Product', 'Sales'],
+            DB::table('departments')->orderBy('name')->pluck('name')->all(),
+        );
+        $this->assertSame(0, DB::table('departments')->whereNull('description')->count());
+    }
+
+    #[Test]
+    public function the_employee_seeder_creates_sixty_deterministic_employees_idempotently(): void
+    {
+        $this->seed(DepartmentSeeder::class);
+        $this->seed(EmployeeSeeder::class);
+        $first = DB::table('employees')->orderBy('employee_code')->get(['employee_code', 'email', 'joining_date', 'status'])->all();
+        $this->seed(EmployeeSeeder::class);
+
+        $this->assertSame(60, DB::table('employees')->count());
+        $this->assertSame('ZYL-0001', DB::table('employees')->min('employee_code'));
+        $this->assertSame('ZYL-0060', DB::table('employees')->max('employee_code'));
+        $this->assertSame(48, DB::table('employees')->where('status', 'active')->count(), 'Exactly 80% active.');
+        $this->assertSame(8, DB::table('employees')->distinct()->count('department_id'), 'Spread across all departments.');
+        $this->assertEquals($first, DB::table('employees')->orderBy('employee_code')->get(['employee_code', 'email', 'joining_date', 'status'])->all(), 'Re-seeding is idempotent and deterministic.');
+    }
+
+    #[Test]
+    public function seeded_joining_dates_are_within_twelve_years_and_never_after_the_business_date(): void
+    {
+        $this->seed(DepartmentSeeder::class);
+        $this->seed(EmployeeSeeder::class);
+
+        $this->assertLessThanOrEqual('2026-12-01', DB::table('employees')->max('joining_date'));
+        $this->assertGreaterThanOrEqual('2014-12-01', DB::table('employees')->min('joining_date'));
+    }
+
+    /**
+     * @return array<string, array{0: string, 1: string, 2: string, 3: bool}>
+     */
+    public static function boundaryEmployees(): array
+    {
+        // code => joining date, status, highlighted on 2026-12-01
+        return [
+            'exactly five years' => ['BND-EXACT-5Y', '2021-12-01', 'active', false],
+            'five years and one day' => ['BND-5Y-PLUS-1D', '2021-11-30', 'active', true],
+            'one day short of five years' => ['BND-5Y-MINUS-1D', '2021-12-02', 'active', false],
+            'six years' => ['BND-6Y', '2020-12-01', 'active', true],
+            'four years' => ['BND-4Y', '2022-12-01', 'active', false],
+            'inactive eight years' => ['BND-INACTIVE-8Y', '2018-12-01', 'inactive', false],
+            'inactive two years' => ['BND-INACTIVE-2Y', '2024-12-01', 'inactive', false],
+            'fixed leap-day joiner' => ['BND-LEAP-DAY', '2020-02-29', 'active', true],
+        ];
+    }
+
+    #[Test]
+    #[DataProvider('boundaryEmployees')]
+    public function boundary_employees_are_relative_to_the_business_date(string $code, string $joining, string $status, bool $highlighted): void
+    {
+        $this->seed(DepartmentSeeder::class);
+        $this->seed(BoundaryEmployeeSeeder::class);
+
+        $row = DB::table('employees')->where('employee_code', $code)->first(['joining_date', 'status']);
+
+        $this->assertNotNull($row, "{$code} was not seeded.");
+        $this->assertSame($joining, $row->joining_date);
+        $this->assertSame($status, $row->status);
+        $this->assertSame($highlighted, (new LongServiceHighlightPolicy)->isHighlighted(
+            EmploymentStatus::from($row->status),
+            CalendarDate::fromString($row->joining_date),
+            CalendarDate::fromString('2026-12-01'),
+        ));
+    }
+
+    #[Test]
+    public function boundary_seeding_is_idempotent_and_works_when_the_business_date_is_29_february(): void
+    {
+        $this->useBusinessDate('2028-02-29');
+        $this->seed(DepartmentSeeder::class);
+        $this->seed(BoundaryEmployeeSeeder::class);
+        $this->seed(BoundaryEmployeeSeeder::class);
+
+        $this->assertSame(8, DB::table('employees')->where('employee_code', 'like', 'BND-%')->count());
+        $this->assertSame('2023-02-28', DB::table('employees')->where('employee_code', 'BND-EXACT-5Y')->value('joining_date'), 'Five calendar years back with the 29 Feb clamp.');
+    }
+
+    #[Test]
+    public function the_admin_seeder_is_skipped_outside_production_when_not_configured(): void
+    {
+        $this->configureAdmin(null, null);
+
+        $this->seed(AdminUserSeeder::class);
+
+        $this->assertSame(0, User::query()->count());
+    }
+
+    #[Test]
+    public function the_admin_seeder_provisions_a_hashed_administrator_idempotently(): void
+    {
+        $this->configureAdmin('Admin@Example.com', self::STRONG_PASSWORD);
+
+        $this->seed(AdminUserSeeder::class);
+        $this->seed(AdminUserSeeder::class);
+
+        $users = User::query()->get();
+        $this->assertCount(1, $users);
+        $this->assertSame('admin@example.com', $users[0]->email);
+        $this->assertSame('HR Admin', $users[0]->name);
+        $this->assertNotSame(self::STRONG_PASSWORD, DB::table('users')->value('password'), 'Never stored in plain text.');
+        $this->assertTrue(Hash::check(self::STRONG_PASSWORD, (string) DB::table('users')->value('password')));
+    }
+
+    /**
+     * @return array<string, array{0: ?string, 1: ?string}>
+     */
+    public static function unsafeAdminConfigurations(): array
+    {
+        return [
+            'default word "password"' => ['admin@example.com', 'password'],
+            'too short' => ['admin@example.com', 'Sh0rt-pw!'],
+            'common default "changeme" padded' => ['admin@example.com', 'CHANGEME'],
+            'password equals the email' => ['admin@example.com', 'admin@example.com'],
+            'password without email' => [null, self::STRONG_PASSWORD],
+            'email without password' => ['admin@example.com', null],
+            'invalid email' => ['not-an-email', self::STRONG_PASSWORD],
+        ];
+    }
+
+    #[Test]
+    #[DataProvider('unsafeAdminConfigurations')]
+    public function the_admin_seeder_refuses_unsafe_configuration_in_every_environment(?string $email, ?string $password): void
+    {
+        $this->configureAdmin($email, $password);
+
+        try {
+            $this->seed(AdminUserSeeder::class);
+            $this->fail('An unsafe administrator configuration was accepted.');
+        } catch (RuntimeException $exception) {
+            if ($password !== null) {
+                $this->assertStringNotContainsString($password, $exception->getMessage(), 'The password is never echoed.');
+            }
+        }
+
+        $this->assertSame(0, User::query()->count());
+    }
+
+    #[Test]
+    public function the_admin_seeder_refuses_to_run_unconfigured_in_production(): void
+    {
+        $this->configureAdmin(null, null);
+        $this->app->detectEnvironment(fn () => 'production');
+
+        try {
+            $this->expectException(RuntimeException::class);
+            $this->expectExceptionMessage('SEED_ADMIN_EMAIL and SEED_ADMIN_PASSWORD are required in production');
+
+            // Invoked directly: `db:seed` itself asks for confirmation in production and, without a
+            // TTY, declines before any seeder runs. That prompt is Laravel's; this tests the seeder.
+            (new AdminUserSeeder)->setContainer($this->app)->__invoke();
+        } finally {
+            $this->app->detectEnvironment(fn () => 'testing');
+        }
+    }
+
+    #[Test]
+    public function the_database_seeder_runs_every_seeder_and_creates_no_unconfigured_admin(): void
+    {
+        $this->configureAdmin(null, null);
+
+        $this->seed(DatabaseSeeder::class);
+
+        $this->assertSame(8, DB::table('departments')->count());
+        $this->assertSame(68, DB::table('employees')->count(), '60 demo + 8 boundary employees.');
+        $this->assertSame(0, User::query()->count());
+    }
+
+    private function useBusinessDate(string $date): void
+    {
+        $this->app->instance(Clock::class, FixedClock::on($date));
+        $this->app->forgetInstance(BusinessDate::class);
+    }
+
+    private function configureAdmin(?string $email, ?string $password): void
+    {
+        config([
+            'seeding.admin.name' => 'HR Admin',
+            'seeding.admin.email' => $email,
+            'seeding.admin.password' => $password,
+        ]);
+    }
+}
