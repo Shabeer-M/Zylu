@@ -93,16 +93,17 @@ backend/
 │   │   │   ├── UseCases/        ListDepartments, GetDepartment, CreateDepartment, UpdateDepartment, DeleteDepartment
 │   │   │   └── DTOs/            DepartmentInput, DepartmentListCriteria, DepartmentOutput
 │   │   └── Auth/
-│   │       ├── Contracts/       Authenticator.php                 ✱ (port)
-│   │       ├── UseCases/        Login, Logout, GetCurrentUser
-│   │       └── DTOs/            Credentials, AuthenticatedUser, LoginResult
+│   │       ├── Contracts/       Authenticator.php, LoginAttemptLimiter.php   ✱ (ports)
+│   │       ├── UseCases/        Login (incl. failed-login limit), Logout, GetCurrentUser
+│   │       ├── DTOs/            AuthMode, Credentials, AuthenticatedUser, IssuedToken, LoginResult, LoginThrottleKey
+│   │       └── Exceptions/      InvalidCredentials, TooManyLoginAttempts, Unauthenticated
 │   │
 │   ├── Infrastructure/
 │   │   ├── Persistence/
 │   │   │   ├── Models/          EmployeeModel, DepartmentModel, User (Sanctum HasApiTokens)
 │   │   │   ├── Repositories/    EloquentEmployeeRepository, EloquentDepartmentRepository
 │   │   │   └── Mappers/         EmployeeMapper, DepartmentMapper
-│   │   ├── Auth/                SanctumAuthenticator.php          ✱
+│   │   ├── Auth/                SanctumAuthenticator.php, CacheLoginAttemptLimiter.php   ✱
 │   │   ├── Time/                SystemClock.php                   ✱
 │   │   └── Providers/           DomainServiceProvider.php (all interface → implementation bindings)
 │   │
@@ -190,7 +191,8 @@ All bindings are in `Infrastructure/Providers/DomainServiceProvider`:
 | `BusinessDate` | concrete (memoises `Clock`) | **scoped** (one per request, Octane request or queued job) |
 | `EmployeeRepository` | `EloquentEmployeeRepository` | scoped (per request) |
 | `DepartmentRepository` | `EloquentDepartmentRepository` | scoped |
-| `Authenticator` | `SanctumAuthenticator` | scoped |
+| `Authenticator` | `SanctumAuthenticator` | per resolution (`bind`): it reads the current request (M4) |
+| `LoginAttemptLimiter` | `CacheLoginAttemptLimiter` (Laravel `RateLimiter`, cache-backed) | per resolution |
 | `LongServiceHighlightPolicy` | concrete (no interface; pure) | singleton |
 
 Use cases are concrete classes resolved by Laravel's autowiring. No interfaces are needed for them.

@@ -144,7 +144,7 @@ AUTH_TOKEN_TTL_MINUTES=10080     # per-token expires_at (sanctum.expiration stay
 CORS_ALLOWED_ORIGINS=http://localhost:8080
 
 SEED_ADMIN_NAME="HR Admin"
-SEED_ADMIN_EMAIL=admin@example.com
+SEED_ADMIN_EMAIL=                  # no default (M3 decision D1); set locally
 SEED_ADMIN_PASSWORD=               # set locally; never commit
 ```
 

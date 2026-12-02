@@ -149,7 +149,16 @@ Use cases are tested with **in-memory fake repositories** and `FixedClock`.
 - Migration round-trip: `migrate:fresh` → `migrate:rollback` (all) → `migrate` succeeds.
 
 ### 5.5 API feature tests (`tests/Feature/Api/V1`)
-- **Auth**: login success (token mode) returns the token shape. Wrong password and unknown email both return `401 INVALID_CREDENTIALS` with identical bodies. Missing `device_name` in token mode returns 422. Sixth attempt returns 429. `me` with a token returns 200.
+- **Auth**: login success (token mode) returns the token shape. Wrong password and unknown email both return `401 INVALID_CREDENTIALS` with identical bodies. Missing `device_name` in token mode returns 422. `me` with a token returns 200.
+- **Failed-login limit (M4 decisions C and C1):**
+  - after 5 failures, the next attempt returns 429 with `Retry-After`, even with the correct password, and no hash is checked;
+  - unknown emails count;
+  - successes never count and clear the counter;
+  - case variants of the email share one limit;
+  - another IP or email is separate;
+  - `Retry-After` counts down and the window expires;
+  - 422s don't count.
+- **Decision B:** a bearer token on a stateful request (login, `me`, logout) returns 401. Mobile bearer requests are unaffected.
 - **Token lifecycle (TR4, AC-12, AC-19)**, with `freezeTime()`/`travel()` and `forgetGuards()` between requests:
   - `expires_at` in the response equals the DB value and equals login + `AUTH_TOKEN_TTL_MINUTES`.
   - Token valid at TTL − 1 min. `401 UNAUTHENTICATED` at TTL + 1 min.

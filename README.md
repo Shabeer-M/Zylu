@@ -107,9 +107,27 @@ curl -i http://127.0.0.1:8000/up                     # 200 health check
 curl -i http://127.0.0.1:8000/api/v1/unknown         # 404 {"message": "...", "code": "NOT_FOUND"}
 ```
 
-At M1 the API has **no business endpoints**. They arrive with authentication (M4), departments (M5) and employees (M6).
+**Authentication (M4).** The endpoints are `POST /api/v1/auth/login`, `POST /api/v1/auth/logout` and `GET /api/v1/auth/me` (API_SPECIFICATION §4). Departments (M5) and employees (M6) follow.
+- **Mobile (token mode):**
+  - Log in without a web `Origin`, sending `device_name`.
+  - The response contains a bearer token with `expires_at` = now + `AUTH_TOKEN_TTL_MINUTES` (default 7 days). Logging in again from the same device replaces that device's token.
+  - Logout revokes only the current token.
+- **Web (session mode):** from the `SANCTUM_STATEFUL_DOMAINS` origin, call `GET /sanctum/csrf-cookie` first, then log in with the `X-XSRF-TOKEN` header.
+  - The response never contains a token.
+  - Logout destroys the session and rotates the CSRF token.
+  - A web-origin request that also carries a bearer token is refused with `401`.
+- **Failed-login limit:** after 5 failed logins per email + IP within a minute, the next attempt returns `429` with `Retry-After`, without checking the password. A successful login clears the count.
+- **No registration:** there is no registration route. Administrators come only from `AdminUserSeeder`.
+- **Local `.env`:** add `CORS_ALLOWED_ORIGINS=http://localhost:8080` (see `.env.example`). Without it, no browser origin is allowed.
 
-### Backend structure (M3)
+```bash
+# token mode (as the mobile app does); needs a provisioned administrator
+curl -s -X POST http://localhost:8000/api/v1/auth/login -H 'Accept: application/json' \
+     -d email=admin@example.com -d password='…' -d device_name=cli
+curl -s http://localhost:8000/api/v1/auth/me -H 'Accept: application/json' -H 'Authorization: Bearer <token>'
+```
+
+### Backend structure (M4)
 
 ```text
 backend/
@@ -121,21 +139,23 @@ backend/
 │   │   │                                       EmployeeCriteria, HighlightFilter, EmployeeSort, EmployeeRepository, exceptions
 │   │   └── Department/                         Department, DepartmentSummary, DepartmentCriteria, DepartmentSort,
 │   │                                           DepartmentRepository, exceptions
-│   ├── Application/                            BusinessDate, AssessLongServiceStatus (+ LongServiceStatus DTO)
+│   ├── Application/                            BusinessDate, AssessLongServiceStatus (+ LongServiceStatus DTO),
+│   │                                           Auth (Authenticator + LoginAttemptLimiter ports, Login/Logout/GetCurrentUser, DTOs)
 │   ├── Infrastructure/
 │   │   ├── Persistence/                        Models (Eloquent, incl. User with Sanctum HasApiTokens), Mappers, Repositories,
 │   │   │                                       Support (LikePattern, ConstraintViolation)
+│   │   ├── Auth/                               SanctumAuthenticator (the only Sanctum code), CacheLoginAttemptLimiter
 │   │   ├── Time/SystemClock.php                current instant → Asia/Kolkata date (the only clock read)
-│   │   └── Providers/DomainServiceProvider.php Clock, BusinessDate (scoped), policy, repositories
-│   ├── Http/                                   ApiExceptionRenderer, ForceJsonResponse, ApiErrorResponse,
-│   │                                           ResetBusinessDate (first global middleware; no endpoints yet)
-│   └── Providers/AppServiceProvider.php        validates BUSINESS_TIMEZONE at boot
-├── config/seeding.php                          admin provisioning from SEED_ADMIN_* (no defaults)
+│   │   └── Providers/DomainServiceProvider.php Clock, BusinessDate (scoped), policy, repositories, auth ports
+│   ├── Http/                                   AuthController, LoginRequest, User/Login resources, ApiExceptionRenderer,
+│   │                                           ForceJsonResponse, ResetBusinessDate, RejectBearerTokensOnStatefulRequests
+│   └── Providers/AppServiceProvider.php        validates BUSINESS_TIMEZONE and AUTH_TOKEN_TTL_MINUTES; `api` limiter
+├── config/                                     seeding.php (SEED_ADMIN_*), auth_tokens.php (token TTL), cors.php (allow-list)
 ├── database/
 │   ├── migrations/                             users, cache, tokens, departments, employees
 │   ├── factories/                              DepartmentModelFactory, EmployeeModelFactory
 │   └── seeders/                                Admin, Department, Employee, BoundaryEmployee, Database
-└── tests/                                      Unit, Feature (Api, Database, Persistence, Time), Architecture, Support, Probes
+└── tests/                                      Unit, Feature (Api incl. V1/Auth, Auth, Database, Persistence, Time), Architecture, Support, Probes
 ```
 
 **Long-service rule (ADR-002):** an employee is highlighted iff they are `active` **and** the business date (Asia/Kolkata) is strictly after their fifth calendar anniversary. A 29 February joiner's anniversary is 28 February in non-leap years. The database filter cutoff (M6) is `today − 5 years`, with 29 February rolling to 1 March. Persistence is in place (M3); the API arrives in M5–M6.

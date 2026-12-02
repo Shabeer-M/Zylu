@@ -63,7 +63,7 @@ These decisions are final and must not change without explicit human approval.
 | FR-10 | Every employee representation includes department `{id, name}`, `joining_date`, `status`, `years_of_service` and `is_highlighted`. |
 | FR-11 | Department CRUD at `/api/v1/departments` with pagination, search and `employees_count`. Deleting a department with employees returns 409. |
 | FR-12 | Every response uses the JSON envelopes defined in [API_SPECIFICATION.md](API_SPECIFICATION.md). |
-| FR-13 | Login attempts are rate-limited (5 per minute per email+IP). Authenticated API traffic is limited to 120 requests per minute per user. |
+| FR-13 | Failed login attempts are limited: 5 failed attempts per minute per normalised email + IP. Successful logins don't count and reset the counter. Authenticated API traffic is limited to 120 requests per minute per user. |
 | FR-14 | **No public registration.** No registration endpoint exists. Administrator accounts are provisioned only by database seeding (env-driven `AdminUserSeeder`) or by an authorised operator with server access. |
 | FR-15 | `employee_code` is entered by the administrator and validated by the backend (format and uniqueness). The backend never generates employee codes. |
 
@@ -140,10 +140,17 @@ Items marked **Confirmed** were approved in the Phase 1 PRD review (2026-12-01).
 - **AC-10** Valid credentials with `device_name` return 200 with a bearer token. Invalid credentials return 401 `INVALID_CREDENTIALS`.
 - **AC-11** Any `/employees` or `/departments` request without valid credentials returns 401 `UNAUTHENTICATED`.
 - **AC-12** After logout, the same token returns 401, and other tokens of the same user remain valid. After web logout, the old session cookie returns 401.
-- **AC-13** A sixth failed login within one minute for the same email and IP returns 429.
+- **AC-13** After five failed logins within one minute for the same normalised email (case and surrounding whitespace ignored) and IP:
+  - the next login attempt returns `429 TOO_MANY_REQUESTS` with `Retry-After`;
+  - this happens **without checking credentials**, so a correct password is refused too.
+  Also:
+  - Successful logins never count, and a success clears the counter.
+  - Another IP or another email is unaffected.
+  - Requests rejected by validation (`422`) don't count.
+  - The limit lifts when the 60-second window expires.
 - **AC-14** [Web] On Web, login sets an HttpOnly session cookie. No token is written to `localStorage` or `sessionStorage`.
 - **AC-15** No registration route exists: `POST /api/v1/auth/register` returns 404. The only way to create an administrator is the seeder or an operator.
-- **AC-16** A login from the configured stateful Web origin returns `{data: {user}}` with **no** `token` field, even when `device_name` is sent. A login without `device_name` from a non-stateful request returns 422, and no token row is created. These tests verify mode selection only. They do **not** claim that non-official clients cannot obtain tokens (SECURITY_DESIGN §2.4).
+- **AC-16** A login from the configured stateful Web origin returns `{data: {user}}` with **no** `token` field, even when `device_name` is sent. A stateful request that also carries `Authorization: Bearer` returns `401 UNAUTHENTICATED` (M4 decision B). A login without `device_name` from a non-stateful request returns 422, and no token row is created. These tests verify mode selection only. They do **not** claim that non-official clients cannot obtain tokens (SECURITY_DESIGN §2.4).
 - **AC-17** The Flutter Web auth repository discards a login response containing a `token` and returns `ConfigurationFailure`. Nothing is written to any storage.
 - **AC-18** Mobile tokens are persisted only through `flutter_secure_storage`. The Flutter project does not depend on `shared_preferences` for auth (architecture test).
 - **AC-19** A token's `expires_at` equals issue time + `AUTH_TOKEN_TTL_MINUTES` in both the response and the database. The token works 1 minute before expiry and returns 401 `UNAUTHENTICATED` 1 minute after.

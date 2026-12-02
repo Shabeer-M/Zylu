@@ -80,7 +80,12 @@
 
   ### 4.1 `POST /auth/login`
 
-  Rate limited: 5 per minute per email+IP.
+  **Failed-login limit (M4 decisions C and C1).**
+  - **What counts:** at most **5 failed attempts** per **normalised email** (trimmed, lower-cased) **+ client IP** in a **60-second fixed window** that starts at the first counted attempt.
+  - **What doesn't count:** a successful login never counts, and it **clears** the counter for that email and IP. Validation failures (`422`) never count either.
+  - **When the limit is reached:** the next attempt returns `429 TOO_MANY_REQUESTS` with `Retry-After` (seconds left in the window, 1–60). **Credentials are not checked**, so a correct password gets the same `429` and nothing is revealed about validity. Blocked attempts don't extend the window.
+  - **Separate counters:** each email and IP pair is limited independently.
+  - **Where it's enforced:** in the `Login` use case. The attempt is reserved atomically *before* credentials are checked, so parallel requests can't slip extra guesses through. There is no route throttle middleware.
 
   | Field | Rules |
   |---|---|
@@ -95,6 +100,8 @@
   | Request is **stateful**: its `Origin`/`Referer` matches `SANCTUM_STATEFUL_DOMAINS`, so `statefulApi()` starts a session (`$request->hasSession()`) | **Session** | Credentials verified, session regenerated, response contains **no token**. `device_name` is ignored even if sent. |
   | Request is **not stateful** | **Token** | `device_name` is required (missing → `422`). On success a personal access token is returned. |
 
+  **No mixing (M4 decision B).** A stateful request (one that has a session because it came from the web origin) that also carries `Authorization: Bearer` is refused with `401 UNAUTHENTICATED`, on every `/api` route including login. Sanctum would otherwise silently prefer the session, or fall back to the token. Requests without a stateful origin, such as the mobile apps, are unaffected. This isn't an access control: a client can drop its `Origin`/`Referer` and use token mode.
+
   **Client obligations (official clients).**
   - The **mobile** app (Android/iOS) uses token mode. It always sends `device_name` and stores the token only in platform-secure storage (Keychain / Keystore via `flutter_secure_storage`).
   - The **official Flutter Web** client uses session (cookie) mode only:
@@ -107,7 +114,7 @@
   **Security boundary (stated accurately).** Mode selection describes the **intended** flow for each official client. It is **not** an access control that stops other clients from obtaining tokens:
   - Any HTTP client with **valid administrator credentials** can request token mode by omitting a stateful `Origin` and sending `device_name`. That includes a script, a non-official app, or a browser page on an origin that is not allow-listed.
   - CORS only stops a *browser* from letting a non-allow-listed page **read** the response. Non-browser clients ignore CORS. Neither CORS nor the absence of `device_name` makes token issuance impossible.
-  - The real controls on token issuance are the credentials themselves, the login rate limit (5/min per email+IP), generic failure messages, token expiry and revocation, and HTTPS. Every token is bound to the user who authenticated, so obtaining one grants nothing beyond that user's own access.
+  - The real controls on token issuance are the credentials themselves, the failed-login limit (5 failed attempts per minute per normalised email + IP), generic failure messages, token expiry and revocation, and HTTPS. Every token is bound to the user who authenticated, so obtaining one grants nothing beyond that user's own access.
 
   See [SECURITY_DESIGN.md §2.4](SECURITY_DESIGN.md#24-web-client-guarantees-and-security-boundaries-c6).
 
@@ -320,7 +327,7 @@
 
   | Limiter | Limit | Key |
   |---|---|---|
-  | `login` | 5 / minute | lowercase email + IP |
+  | Failed-login limit (`Login` use case, not a route limiter) | 5 **failed** attempts / minute (fixed window); a success doesn't count and clears it | normalised (trimmed, lower-cased) email + IP |
   | `api` | 120 / minute | user id (authenticated) or IP |
 
   ## 9. Versioning
