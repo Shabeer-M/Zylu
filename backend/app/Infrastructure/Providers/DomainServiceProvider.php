@@ -5,15 +5,19 @@ declare(strict_types=1);
 namespace App\Infrastructure\Providers;
 
 use App\Application\Shared\BusinessDate;
+use App\Domain\Department\Repositories\DepartmentRepository;
+use App\Domain\Employee\Repositories\EmployeeRepository;
 use App\Domain\Employee\Services\LongServiceHighlightPolicy;
 use App\Domain\Shared\Time\Clock;
+use App\Infrastructure\Persistence\Repositories\EloquentDepartmentRepository;
+use App\Infrastructure\Persistence\Repositories\EloquentEmployeeRepository;
 use App\Infrastructure\Time\SystemClock;
 use Illuminate\Contracts\Foundation\Application;
 use Illuminate\Support\ServiceProvider;
 
 /**
  * Binds Domain/Application abstractions to their implementations (ARCHITECTURE §3.5).
- * Repository bindings are added with persistence in M3.
+ * Repositories are bound to their Eloquent adapters (M3).
  */
 final class DomainServiceProvider extends ServiceProvider
 {
@@ -30,5 +34,8 @@ final class DomainServiceProvider extends ServiceProvider
         $this->app->scoped(BusinessDate::class);
 
         $this->app->singleton(LongServiceHighlightPolicy::class);
+
+        $this->app->scoped(EmployeeRepository::class, EloquentEmployeeRepository::class);
+        $this->app->scoped(DepartmentRepository::class, EloquentDepartmentRepository::class);
     }
 }

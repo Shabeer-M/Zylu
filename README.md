@@ -1,6 +1,6 @@
 # Zylu Employee Management System
 
-> **Status:** M1 (backend foundation) is merged. **M2 (backend domain and long-service highlighting)** is on `feat/backend-domain-highlighting`, awaiting review. Sections marked _TBD (Mx)_ are completed in the named milestone.
+> **Status:** M1 and M2 are merged. **M3 (backend persistence)** is on `feat/backend-persistence`, awaiting review.
 
 A Flutter (Android, iOS, Web) + Laravel 13 + MySQL employee directory. **Active employees with more than five calendar years of service are highlighted in green**, with an accessible "More than 5 years" badge. The backend owns the rule. See [ADR-002](docs/adr/ADR-002-employee-highlighting-rule.md).
 
@@ -78,8 +78,26 @@ Key `.env` settings (full template: `backend/.env.example`; rationale: [PLATFORM
 To set up a new machine, create the same databases and user with your own password (SQL in the M1 entry of `AI_DEVELOPMENT_LOG.md`), put that password in `backend/.env`, then run:
 
 ```bash
-php artisan migrate              # users, sessions, cache, personal_access_tokens
+php artisan migrate              # users, sessions, cache, personal_access_tokens, departments, employees
+php artisan db:seed              # 8 departments, 60 demo + 8 boundary employees; admin only if SEED_ADMIN_* set
 ```
+
+**Re-running `db:seed` overwrites the demo data; it is not additive.** It creates no duplicate rows, because every seeder upserts by a natural key. But for every record it matches, it **replaces** what is there, including your manual edits:
+- **Departments** (matched by name): the description is reset to the seeded text. A renamed seeded department is created again under its original name.
+- **Demo employees `ZYL-0001`–`ZYL-0060`** (matched by code): every fixture field is replaced (name, email, phone, designation, department, status and joining date). Joining dates are offsets from the current business date, so they move forward each day you re-seed.
+- **Boundary employees `BND-*`** (matched by code): every field is replaced and the joining dates are **recalculated from the current business date's highlight cutoff**, so these rows change whenever you re-seed on a different day.
+- **Administrator** (matched by `SEED_ADMIN_EMAIL`, when configured): the name and password are reset to the configured values.
+
+Rows the seeders don't know about (other codes, departments or users) are left untouched. Seeding can fail with a duplicate error if you've given another record an email that a seeded employee uses. Don't re-seed a database whose demo records you want to keep as edited.
+
+**Never run `php artisan migrate:fresh` against `zylu_ems`.** It drops every table, and the built-in guard refuses it: `migrate:fresh`, `migrate:refresh`, `migrate:reset`, `migrate:rollback` and `db:wipe` only run when the effective target of the connection they use (including one chosen with `--database`) is a single MySQL `zylu_ems_testing` endpoint. Destructive resets belong to the testing database only, with the target pinned so an inherited `DB_URL` or `DB_DATABASE` cannot redirect it:
+
+```bash
+env -u DB_URL DB_CONNECTION=mysql DB_DATABASE=zylu_ems_testing \
+    php artisan migrate:fresh --seed --env=testing --force
+```
+
+To provision the administrator, set `SEED_ADMIN_EMAIL` and a strong `SEED_ADMIN_PASSWORD` (at least 12 characters, no common words) in your local `backend/.env` before `db:seed`. Weak, default and whitespace-only passwords are refused. The email and name are trimmed, but the password is hashed exactly as configured. Quote it in `.env` if it deliberately starts or ends with spaces, because unquoted `.env` values are trimmed when loaded.
 
 Run the API:
 
@@ -91,36 +109,37 @@ curl -i http://127.0.0.1:8000/api/v1/unknown         # 404 {"message": "...", "c
 
 At M1 the API has **no business endpoints**. They arrive with authentication (M4), departments (M5) and employees (M6).
 
-### Backend structure (M2)
+### Backend structure (M3)
 
 ```text
 backend/
 ├── app/
 │   ├── Domain/                                 pure PHP: no Laravel, Eloquent, Carbon or HTTP
-│   │   ├── Shared/Time/                        CalendarDate (date-only, explicit leap arithmetic), Clock, InvalidCalendarDate
-│   │   └── Employee/                           Entities/Employee, Enums/EmploymentStatus, ValueObjects/DepartmentRef,
-│   │                                           Services/LongServiceHighlightPolicy, Exceptions/InvalidEmployee
-│   ├── Application/                            pure PHP; depends on Domain only
-│   │   ├── Shared/BusinessDate.php             reads the Clock once per scope (request, job or command)
-│   │   └── Employee/                           UseCases/AssessLongServiceStatus, DTOs/LongServiceStatus
+│   │   ├── Shared/                             Time (CalendarDate, Clock, UtcTimestamp), Pagination (PageRequest,
+│   │   │                                       PaginatedResult), Search (SearchTerm)
+│   │   ├── Employee/                           Employee, EmploymentStatus, DepartmentRef, LongServiceHighlightPolicy,
+│   │   │                                       EmployeeCriteria, HighlightFilter, EmployeeSort, EmployeeRepository, exceptions
+│   │   └── Department/                         Department, DepartmentSummary, DepartmentCriteria, DepartmentSort,
+│   │                                           DepartmentRepository, exceptions
+│   ├── Application/                            BusinessDate, AssessLongServiceStatus (+ LongServiceStatus DTO)
 │   ├── Infrastructure/
+│   │   ├── Persistence/                        Models (Eloquent), Mappers, Repositories (Eloquent adapters),
+│   │   │                                       Support (LikePattern, ConstraintViolation)
 │   │   ├── Time/SystemClock.php                current instant → Asia/Kolkata date (the only clock read)
-│   │   └── Providers/DomainServiceProvider.php Clock singleton, BusinessDate scoped, policy singleton
+│   │   └── Providers/DomainServiceProvider.php Clock, BusinessDate (scoped), policy, repositories
 │   ├── Http/                                   ApiExceptionRenderer, ForceJsonResponse, ApiErrorResponse,
 │   │                                           ResetBusinessDate (first global middleware; no endpoints yet)
 │   ├── Models/User.php                         Sanctum HasApiTokens (moves to Infrastructure in M4)
 │   └── Providers/AppServiceProvider.php        validates BUSINESS_TIMEZONE at boot
-├── bootstrap/                                  app.php (api routing, exceptions), providers.php (+ DomainServiceProvider)
-├── config/ · database/migrations/ · routes/api.php (/api/v1, empty until M4)
-└── tests/
-    ├── Unit/                                   Domain (CalendarDate, policy, Employee), Application, Infrastructure (SystemClock), Http
-    ├── Feature/                                API error handling, business-date binding, configuration, database safety
-    ├── Architecture/                           mandatory layer guards, Clock rule, token-based SourceScanner
-    ├── Support/                                FixedClock, SequenceClock, TestingDatabaseGuard
-    └── Probes/                                 subprocess-only probes (not in any suite)
+├── config/seeding.php                          admin provisioning from SEED_ADMIN_* (no defaults)
+├── database/
+│   ├── migrations/                             users, cache, tokens, departments, employees
+│   ├── factories/                              DepartmentModelFactory, EmployeeModelFactory
+│   └── seeders/                                Admin, Department, Employee, BoundaryEmployee, Database
+└── tests/                                      Unit, Feature (Api, Database, Persistence, Time), Architecture, Support, Probes
 ```
 
-**Long-service rule (ADR-002):** an employee is highlighted iff they are `active` **and** the business date (Asia/Kolkata) is strictly after their fifth calendar anniversary. A 29 February joiner's anniversary is 28 February in non-leap years. The database filter cutoff (M6) is `today − 5 years`, with 29 February rolling to 1 March. Persistence arrives in M3 and the API in M5–M6.
+**Long-service rule (ADR-002):** an employee is highlighted iff they are `active` **and** the business date (Asia/Kolkata) is strictly after their fifth calendar anniversary. A 29 February joiner's anniversary is 28 February in non-leap years. The database filter cutoff (M6) is `today − 5 years`, with 29 February rolling to 1 March. Persistence is in place (M3); the API arrives in M5–M6.
 
 ## 7. Frontend setup
 _TBD (M7):_ `flutter pub get` → run with `--dart-define-from-file=config/dev.<platform>.json`. Notes for the Android emulator (`10.0.2.2`), iOS simulator, Web (`--web-port=8080`) and physical devices (`adb reverse`).
@@ -138,8 +157,14 @@ composer validate --strict
 ```
 
 - **The test database is forced and guarded.** `phpunit.xml` forces `DB_CONNECTION=mysql` and `DB_DATABASE=zylu_ems_testing`, so exported variables can't redirect the suite. `Tests\TestCase` also refuses to run unless the effective database is exactly `zylu_ems_testing` and configuration isn't cached (`php artisan config:clear` if it is).
-- **Without `DB_PASSWORD`**, the few tests that open a real connection are **skipped** with that reason; everything else runs.
-- Tests use `.env.testing`, which points at MySQL `zylu_ems_testing` and never SQLite. The committed `.env.testing` deliberately contains **no password**, so **database tests require `DB_PASSWORD` to be exported in the shell**. The M1 tests do not touch the database. From M3 onward, run for example `export DB_PASSWORD="$(sed -n 's/^DB_PASSWORD=//p' .env)"` before `vendor/bin/phpunit`. A variable already in the environment takes precedence over `.env.testing`.
+- **Without `DB_PASSWORD`**, every database test (the M3 persistence suites use `RefreshDatabase`) is **skipped** with that reason, after the safety guard has run. Everything else runs.
+- Tests use `.env.testing`, which points at MySQL `zylu_ems_testing` and never SQLite. The committed `.env.testing` deliberately contains **no password**, so **database tests require `DB_PASSWORD` to be exported in the shell**. To run the database tests, export the password from your ignored `backend/.env` before `vendor/bin/phpunit`:
+
+  ```bash
+  export DB_PASSWORD="$(php -r 'require "vendor/autoload.php"; echo Dotenv\Dotenv::parse(file_get_contents(".env"))["DB_PASSWORD"] ?? "";')"
+  ```
+
+  This parses `.env` with phpdotenv, the parser Laravel uses, so quoted values, spaces, `#` and `$` come out exactly as Laravel reads them. The value is never printed. Avoid ad-hoc `sed`/`grep` extraction, which keeps the surrounding quotes and any inline comment. A variable already in the environment takes precedence over `.env.testing`.
 - Architecture guards are **mandatory**: a missing Domain, Application, Infrastructure or Http layer fails the suite. Nothing is skipped for a missing directory.
 - In agent environments, `laravel/pao` prints PHPUnit results as compact JSON. In a normal terminal, output is the standard PHPUnit format.
 

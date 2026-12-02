@@ -3,6 +3,7 @@
 namespace Tests\Feature\Database;
 
 use Database\Seeders\DatabaseSeeder;
+use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use PHPUnit\Framework\Attributes\Test;
 use Tests\TestCase;
@@ -11,28 +12,22 @@ use Tests\TestCase;
  * PR #1 review, finding M4: the general seeder must be safe to run and must never
  * create a predictable login such as test@example.com / "password".
  *
- * Uses the guarded zylu_ems_testing schema and needs DB_PASSWORD exported in the shell;
- * without it the test is skipped with that reason rather than silently passing.
+ * Runs on the guarded zylu_ems_testing schema (RefreshDatabase); skipped with a reason when
+ * DB_PASSWORD is not exported (M3 decision D5).
  */
 class DatabaseSeederTest extends TestCase
 {
+    use RefreshDatabase;
+
     #[Test]
-    public function the_general_seeder_creates_no_user_accounts(): void
+    public function the_general_seeder_creates_no_user_accounts_without_admin_configuration(): void
     {
-        $this->requireTestingDatabaseCredentials();
+        config(['seeding.admin.email' => null, 'seeding.admin.password' => null]);
 
-        DB::beginTransaction();
+        $this->seed(DatabaseSeeder::class);
 
-        try {
-            $usersBefore = DB::table('users')->count();
-
-            $this->seed(DatabaseSeeder::class);
-
-            $this->assertSame($usersBefore, DB::table('users')->count(), 'DatabaseSeeder must not create user accounts.');
-            $this->assertFalse(DB::table('users')->where('email', 'test@example.com')->exists());
-        } finally {
-            DB::rollBack();
-        }
+        $this->assertSame(0, DB::table('users')->count(), 'DatabaseSeeder must not create user accounts on its own.');
+        $this->assertFalse(DB::table('users')->where('email', 'test@example.com')->exists());
     }
 
     #[Test]

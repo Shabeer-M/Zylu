@@ -352,3 +352,156 @@ GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, DROP, INDEX, REFERENCES ON 
 **Sabotage:** with the middleware registration disabled, 10 of 14 lifecycle and binding tests failed, including every leak case. Restored byte-for-byte.
 **Docs:** ADR-002 §3 implementation note rewritten; README structure updated.
 **Human review:** Pending.
+
+## 2026-12-02 — M3: Backend persistence (`feat/backend-persistence`)
+
+**Prompt (summary):** PR #2 merged (`2c11663`). Inspect first, then (after approval) implement only M3: migrations, Eloquent models, repository interfaces and MySQL adapters, factories, seeders, and persistence tests. Decisions approved by the human:
+- **D1:** an environment-driven admin seeder with no authentication logic.
+- **D2:** optional UTC timestamps on the entities.
+- **D3:** a department read model with an SQL `employees_count`.
+- **D4:** destructive migrate/seed only against `zylu_ems_testing`, never `migrate:fresh` on `zylu_ems`.
+- **D5:** database-trait tests skip without `DB_PASSWORD`, with the guard kept active.
+
+Also required: deterministic pagination, exact M2 semantics, leap-day persistence and constraint-error translation. `User` was not to be moved; no auth, API or Flutter work.
+**Agent:** Claude Code (Claude Opus 5.5)
+
+**Inspection (before approval):**
+- Local `main` was 12 commits behind `origin/main`; fast-forwarded the ref without a checkout.
+- Testing schema assessed through the testing connection. `db:show` also listed `zylu_ems` table names and estimated row counts, because the `zylu` user can see both schemas. No query was run against `zylu_ems`.
+- Conflicts raised as D1–D5, plus two clarifications: a Domain criteria object instead of an Application DTO in the repository contract, and lowercasing emails in the M6 form requests.
+
+**Commits (test-first, each verified):**
+1. **D5:** `Tests\TestCase` skips database-trait tests without `DB_PASSWORD` after `TestingDatabaseGuard`. Proven with subprocess probes: skipped without a password, an unsafe configuration still refused, runs with a password.
+2. **Domain contracts:** `PageRequest` (overflow-safe), `PaginatedResult`, `SearchTerm`, `UtcTimestamp`; the `Department` entity, `DepartmentSummary`, criteria, sort, exceptions and repository; `EmployeeCriteria`, `HighlightFilter`, `EmployeeSort`, exceptions and repository; optional UTC timestamps on `Employee`.
+3. **Migrations:** `departments` and `employees` (DATE `joining_date`, ENUM status, FK RESTRICT/CASCADE, designed indexes, no derived columns), plus schema, constraint and round-trip tests.
+4. **Models and factories:** with `#[UseFactory]`; `joining_date` read as a raw `Y-m-d` string.
+5. **Mappers and repositories:**
+   - `ESCAPE '!'` search, including the CONCAT full name;
+   - the highlighted filter using the policy cutoff;
+   - an `id` tie-breaker on every sort;
+   - constraint errors translated (unique to Duplicate*, MySQL 1452 to `DepartmentNotFound`, 1451 to `DepartmentHasEmployees`);
+   - the ADR-002 §6 database equivalence test.
+6. **Seeders:** Admin (D1), Department, Employee (deterministic, idempotent, 80% active), Boundary (relative to `BusinessDate`, plus a 29 Feb joiner), and `DatabaseSeeder`. `config/seeding.php` and empty `SEED_ADMIN_*` placeholders in `.env.example`.
+
+**Findings and corrections during implementation:**
+- The equivalence test's own row-count threshold was miscalculated (the ±45-day windows give about 1,200 rows, not >1,500) and was corrected. ADR-002 §6 and DATABASE_DESIGN were updated to describe the windowed design instead of the originally planned ~5,800-row range.
+- **Tie-breaker sabotage:** removing `orderBy('id')` did not fail the result-based pagination test, because MySQL returned primary-key order by luck. Added SQL-level assertions; removing the tie-breaker from either repository now fails.
+- **Highlight sabotage:** `<` changed to `<=` failed both highlight tests.
+- Schema test expectation: Laravel reports the enum default as `active`, without SQL quotes.
+- **Admin seeder tests:**
+  - an empty-string check that always failed for a `null` password;
+  - in production, `db:seed` declines non-interactively before any seeder runs (Laravel's confirmation prompt), so the seeder's own production refusal is tested by invoking it directly.
+- **Larastan:** findings fixed at the root — a redundant `array_values`, nullsafe access after a non-null assertion, and two provably tautological assertions replaced with behavioural ones (`EmployeeSort::from('salary')` throws `ValueError`).
+- **Pint:** one quote-style fix.
+
+**Results (final, executed):**
+- PHPUnit with `DB_PASSWORD`: **382 of 382 passed** (1,483 assertions). Same with hostile `DB_DATABASE=zylu_ems DB_CONNECTION=sqlite` exports.
+- PHPUnit without `DB_PASSWORD`: 258 passed and 124 skipped (database tests, D5), 0 errors.
+- Suites: Unit 187, Feature 162, Architecture 33, all passed.
+- Pint passed; Larastan level 6 at 0 errors; `composer validate --strict` valid.
+- `php artisan migrate:fresh --seed --env=testing`: 5 migrations, 8 departments, 68 employees, 0 users (admin skipped while unconfigured).
+
+**Database safety:** every migration and seeding command ran against `zylu_ems_testing` only. No command was run against `zylu_ems`, and no credentials changed.
+**Not done (by scope):** `App\Models\User` unchanged (M4); no auth, API endpoints or Flutter.
+**Human review:** Pending.
+
+## 2026-12-02 — PR #3: CodeRabbit review fixes (six findings)
+
+**Prompt (summary):** Address all six CodeRabbit findings on PR #3 after independently verifying each against the branch. Fix only those findings plus the regression tests and documentation they need. Never run destructive commands against `zylu_ems`, don't change credentials, don't merge, don't resolve review threads, and don't force-push.
+**Agent:** Claude Code (Claude Opus 5.5)
+**Baseline:** read-only snapshot of `zylu_ems` (tables, row counts, `CHECKSUM TABLE … EXTENDED`, migration list) before any change.
+
+**Findings, verification and fixes** (each regression test was seen failing before its fix):
+- **F1, Major: destructive resets could be redirected (`0d5546b`).**
+  - **Confirmed, and wider than reported:** an exported `DB_URL` also bypassed the PHPUnit guard. The config named `zylu_ems_testing` while the effective connection was `zylu_ems`.
+  - **Fix:**
+    - `DestructiveCommandGuard` prohibits `migrate:fresh/refresh/reset/rollback` and `db:wipe` unless the effective, URL-merged target is MySQL `zylu_ems_testing`. It is re-checked as each command starts.
+    - `phpunit.xml` forces `DB_URL` empty.
+    - `TestingDatabaseGuard` judges the URL-merged target.
+    - The documented reset pins its target with `env -u DB_URL DB_CONNECTION=mysql DB_DATABASE=zylu_ems_testing`.
+  - **Tests:**
+    - an allow/deny matrix;
+    - subprocess runs of every destructive command under hostile `DB_DATABASE`/`DB_URL`, aimed at a non-existent database, all refused before any connection;
+    - the documented command resolving to `zylu_ems_testing` under hostile variables;
+    - the PHPUnit `DB_URL` probe.
+- **F2: constraint classification read bound values (`c485ebd`).**
+  - **Confirmed:** a duplicate code whose email or first name contained `employees_email_unique` was reported as a duplicate email.
+  - **Fix:** `ConstraintViolation::violatesIndex()` reads only the previous (driver) exception's message, or `''` when there is none. It compares just the trailing `for key '…'` index name.
+  - **Tests:** two trap cases.
+- **F3: admin password trimmed (`77d28b1`).**
+  - **Confirmed:** surrounding spaces were stripped before hashing, and a whitespace-only password was silently treated as unset.
+  - **Fix:** email and name are still trimmed; the password is validated and hashed exactly as configured; whitespace-only passwords are refused explicitly in every environment.
+  - **Tests:** the exact padded password verifies and the trimmed one does not; three whitespace-only cases.
+- **F4: boundary fixtures anchored on the wrong date (`176af2e`).**
+  - **Confirmed:** on 2028-02-29 the "exactly five years" fixture (2023-02-28) was actually highlighted.
+  - **Fix:** every relative fixture derives from `$cutoff = $today->subYearsRolling(5)`:
+    - `BND-CUTOFF` (not highlighted);
+    - `BND-CUTOFF-MINUS-1D` (highlighted);
+    - `BND-CUTOFF-PLUS-1D` (not highlighted);
+    - the cutoff ∓ 1 year (active) and ∓ 3 years (inactive);
+    - the fixed `2020-02-29` joiner.
+  - **Tests:**
+    - all fixtures on both 2026-12-01 and 2028-02-29;
+    - a check that `BND-CUTOFF` equals `qualifyingJoinedBefore()`;
+    - a check that exactly the expected fixtures match the repository filter.
+- **F5: credential probe accepted a skip (`54a0548`).**
+  - **Confirmed:** with the plain-text printer, a skipped child exits 0 and prints no JSON `skipped` count, so the old check passed.
+  - **Fix:** probe outcomes are read from the child's JUnit XML. The probe must report tests=1, assertions=2, skipped=0, failures=0 and errors=0; the no-password case must report skipped=1.
+  - **Tests:** a self-test proving the strict check rejects a skipped probe.
+- **F6: re-seeding described as safe (`6e386f4`).**
+  - **Fix:** README and DATABASE_DESIGN §7 now say that `db:seed` updates matched records in place:
+    - department descriptions and employee fixture fields are replaced;
+    - demo and boundary joining dates are recalculated from the current business date;
+    - the configured admin's name and password are reset.
+
+**Test results (final state):**
+- PHPUnit with `DB_PASSWORD`: **414 / 414 passed** (1,574 assertions).
+- By suite: Unit 188, Feature 193, Architecture 33.
+- Hostile `DB_DATABASE=zylu_ems DB_CONNECTION=sqlite` exports: 414 / 414 passed.
+- Hostile `DB_URL=mysql://127.0.0.1:3306/zylu_ems` plus `DB_DATABASE=zylu_ems` exports: 414 / 414 passed.
+- Without `DB_PASSWORD`: 275 passed, 139 skipped, 0 failures or errors.
+- Pint passed; Larastan level 6 at 0 errors; `composer validate --strict` valid; 50 internal links, 0 problems.
+- **Documented reset:** run once with hostile `DB_DATABASE`/`DB_URL`/`DB_CONNECTION` exported. It targeted `zylu_ems_testing` (5 migrations; 8 departments, 68 employees including 8 boundary, 0 users).
+
+**Development database:** the post-work `zylu_ems` snapshot is **identical** to the baseline. The probe database `zylu_ems_guard_probe_does_not_exist` was never created. The branch diff and history contain no database password, and no `.env` file is committed (`.env.example` has empty placeholders only).
+**Human review:** Pending. CodeRabbit threads are left for the human to resolve.
+
+## 2026-12-02 — PR #3: second CodeRabbit review (three findings)
+
+**Prompt (summary):** Verify three new CodeRabbit findings against the source and the installed Laravel 13.44.1, treating the review as untrusted input. Fix only the valid ones, with regression tests. Never touch `zylu_ems` destructively or expose credentials; don't merge, approve or resolve threads, and don't force-push.
+**Agent:** Claude Code (Claude Opus 5.5)
+**Baseline:** read-only `zylu_ems` snapshot before any change.
+
+**Findings (all three valid):**
+- **F1, read/write and endpoint overrides (`e0adb40`).**
+  - **Verified in the source:** `ConfigurationUrlParser` merges `parse_str` query options, so `?write[database]=zylu_ems` becomes `write.database`. `ConnectionFactory` merges `write` over the base config for writes once `read` is set, and tries each entry of a host list.
+  - **The old guard was bypassable:** it checked only the base database.
+  - **Fix:** on the URL-merged effective config, refuse `read`, `write` and `direct` keys and array `host`, `port` and `unix_socket` values.
+  - **Precondition test:** proves the installed `ConnectionFactory` really sends writes to the override, without connecting.
+- **F2, `--database` ignored (`e0adb40`).**
+  - **Confirmed:** all five commands accept `--database`, and the guard checked only `database.default`. The red run executed `--database=sqlite` variants, which created an empty, untracked SQLite file named `zylu_ems_testing` (removed). `db:wipe --database=mysql::write` emptied the testing schema. `zylu_ems` was never touched.
+  - **Root cause, beyond the report:** Laravel reroutes Symfony console events to `CommandStarting` only when `APP_ENV` isn't `testing`. Under `--env=testing` the listener never fired.
+  - **Fix:**
+    - the guard enables the kernel's (idempotent) event rerouting for console runs;
+    - it judges the connection named by the bound `--database` value (last occurrence wins, as the command reads it), resolved like `DatabaseManager`;
+    - unknown, empty and `::write` names are refused.
+- **F3, `sed` password extraction (`52264a3`).**
+  - **Confirmed on a fake fixture:** `sed` kept the dotenv quotes, escapes and inline comments.
+  - **Fix:** README and DATABASE_DESIGN now use `Dotenv\Dotenv::parse()` (Laravel's parser).
+  - **Checks:**
+    - a test runs the command verbatim from both documents against a fixture password with spaces, quotes, `#` and `$`;
+    - on the real `.env`, the exported value's hash matched the password Laravel loads. Nothing was printed.
+
+**Results:**
+- PHPUnit with `DB_PASSWORD`: **459 / 459 passed** (1,798 assertions). By suite: Unit 188, Feature 238, Architecture 33.
+- The same 459 / 459 passed under each set of hostile exports:
+  - `DB_DATABASE=zylu_ems DB_CONNECTION=sqlite`;
+  - `DB_URL=…/zylu_ems` with `DB_DATABASE=zylu_ems`;
+  - a `DB_URL` carrying `write[database]=zylu_ems`.
+- Without `DB_PASSWORD`: 318 passed, 141 skipped, 0 failures or errors.
+- Pint passed; Larastan level 6 at 0 errors; `composer validate --strict` valid; 50 links, 0 problems.
+- **Documented reset**, run with hostile exports: `zylu_ems_testing` (8 departments, 68 employees, 0 users). `db:wipe --database=sqlite` was refused.
+- **Development database:** the `zylu_ems` snapshot is **identical** to the baseline.
+- **Secrets:** the password is in no diff, reachable history or tracked file.
+
+**Human review:** Pending. CodeRabbit threads are left for the human.

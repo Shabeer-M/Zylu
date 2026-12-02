@@ -145,13 +145,13 @@ No SQL date functions (`CURDATE()`, `NOW()`, `DATE_SUB`, `TIMESTAMPDIFF`) are us
 
 1. **Pure unit test (exhaustive).** For every `today` from 2022-01-01 to 2030-12-31 and every `joining` from 2014-01-01 to `today`, assert `policy.isHighlighted(ACTIVE, j, t) === j.isBefore(policy.qualifyingJoinedBefore(t))`. A Phase 1 Python prototype ran this check over 15,008,442 pairs and found 0 mismatches. The naive clamped cutoff produced 2 mismatches. The PHP test may sample to stay fast, but it must cover every 28 February, 29 February and 1 March in the range.
 2. **Database equivalence test (MySQL).**
-   - Insert one **active** and one **inactive** employee for every joining date from 2018-01-01 to 2025-12-31 (~5,800 rows), built with factories.
+   - Insert one **active** and one **inactive** employee for every joining date within **±45 days of each tested cutoff** (about 1,200 rows). *Implemented in M3 (`Feature\Persistence\HighlightedFilterEquivalenceTest`); this replaces the originally planned 2018–2025 range of ~5,800 rows. Rows far from every cutoff add no boundary information, and the windows include both sides of every cutoff.*
    - For each `today` in a set covering: every day from 20 February to 5 March in 2023 (non-leap), 2024 (leap), 2025 (non-leap) and 2028 (leap); the exact-5-years and 5-years-plus-1-day dates of a mid-year joiner; and 2100-02-28 / 2100-03-01 (century non-leap; joiners for it are added specifically).
    - Run the **real repository query** with `highlighted=true` and `highlighted=false`.
    - Assert that the returned id sets equal, respectively, the set and complement computed in PHP by `policy.isHighlighted(status, joining, today)` over all rows.
    - Assert that the two sets are disjoint and that their union is all rows.
 
-   This proves the SQL predicate, the bound cutoff parameter, MySQL `DATE` comparison and the policy agree, for active and inactive employees alike.
+   This proves the SQL predicate, the bound cutoff parameter, MySQL `DATE` comparison and the policy agree, for active and inactive employees alike. M3 verification: replacing `<` with `<=` in the repository makes this test fail.
 
 ### 7. Exposure
 

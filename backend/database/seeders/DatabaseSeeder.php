@@ -10,20 +10,19 @@ class DatabaseSeeder extends Seeder
     use WithoutModelEvents;
 
     /**
-     * Seed the application's database.
+     * Seed the application's database (DATABASE_DESIGN §7).
      *
-     * Intentionally creates no users. The skeleton's default `test@example.com`
-     * account (factory password "password") was removed because it would become a
-     * predictable login once authentication exists (PR #1 review, finding M4;
-     * docs/SECURITY_DESIGN.md §4).
-     *
-     * The administrator account will come from an environment-driven
-     * AdminUserSeeder (SEED_ADMIN_NAME / SEED_ADMIN_EMAIL / SEED_ADMIN_PASSWORD) that
-     * refuses weak or default passwords in production. Departments, employees and
-     * boundary data follow in M3 (docs/DATABASE_DESIGN.md §7).
+     * The administrator comes only from SEED_ADMIN_* (AdminUserSeeder): there is no default
+     * test@example.com / "password" account (PR #1 review finding M4). Destructive commands such
+     * as `migrate:fresh --seed` are only ever run against zylu_ems_testing (M3 decision D4).
      */
     public function run(): void
     {
-        //
+        $this->call([
+            AdminUserSeeder::class,
+            DepartmentSeeder::class,
+            EmployeeSeeder::class,
+            BoundaryEmployeeSeeder::class,
+        ]);
     }
 }

@@ -31,6 +31,19 @@ class TestingDatabaseGuardTest extends TestCase
     }
 
     #[Test]
+    public function a_url_is_merged_before_the_target_is_judged(): void
+    {
+        $this->assertSame(
+            ['driver' => 'mysql', 'database' => 'zylu_ems'],
+            TestingDatabaseGuard::effectiveTarget(['driver' => 'mysql', 'database' => 'zylu_ems_testing', 'url' => 'mysql://127.0.0.1:3306/zylu_ems']),
+        );
+        $this->assertSame(
+            ['driver' => 'mysql', 'database' => 'zylu_ems_testing'],
+            TestingDatabaseGuard::effectiveTarget(['driver' => 'mysql', 'database' => 'zylu_ems_testing', 'url' => '']),
+        );
+    }
+
+    #[Test]
     #[DataProvider('unsafeConfigurations')]
     public function unsafe_configurations_are_rejected_with_a_reason(
         string $default,

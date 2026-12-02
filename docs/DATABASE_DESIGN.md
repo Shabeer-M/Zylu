@@ -147,12 +147,41 @@ Rules:
 
 | Seeder | Content |
 |---|---|
-| `AdminUserSeeder` | One administrator from `SEED_ADMIN_NAME`, `SEED_ADMIN_EMAIL`, `SEED_ADMIN_PASSWORD`. It **refuses to run in `production`** unless the env vars are set and the password is not the example default. |
+| `AdminUserSeeder` | One administrator from `SEED_ADMIN_NAME`, `SEED_ADMIN_EMAIL`, `SEED_ADMIN_PASSWORD`, read through `config/seeding.php` (no default email or password). **Implemented in M3:** skipped when unconfigured outside production; **refused** when unconfigured in production; half-configuration, invalid emails, whitespace-only passwords and weak or default passwords (fewer than 12 characters, common words, equal to the email) are refused in every environment. Email and name are trimmed; the password is never trimmed, and the exact configured value is validated and stored as a bcrypt hash. Never printed. |
 | `DepartmentSeeder` | 8 departments: Engineering, Product, Design, Sales, Marketing, Human Resources, Finance, Operations (with descriptions). |
 | `EmployeeSeeder` | ~60 realistic employees from factories, distributed across departments, ~80% active. Joining dates are spread over 0–12 years. |
-| `BoundaryEmployeeSeeder` | Demo boundary cases computed **relative to the seeding day** (via the `Clock`), so the demo is correct whenever it is seeded: exactly 5 years, 5 years + 1 day, 5 years − 1 day, 6 years, 4 years (active); 8 years and 2 years (inactive); plus a fixed 29 February joiner (`2020-02-29`). |
+| `BoundaryEmployeeSeeder` | Demo boundary cases recomputed from the **business date** (via the `Clock`) on every run, all derived from the highlight cutoff `today.subYearsRolling(5)` (ADR-002 §4): `BND-CUTOFF` joins **on** the cutoff (not highlighted), `BND-CUTOFF-MINUS-1D` the day before (highlighted) and `BND-CUTOFF-PLUS-1D` the day after (not highlighted). It also seeds the cutoff ∓ 1 year (active: highlighted / not), the cutoff ∓ 3 years (inactive, never highlighted) and a fixed 29 February joiner (`2020-02-29`). The cutoff is not always the exact fifth anniversary: on 2028-02-29 it is 2023-03-01, so 2023-02-28 is already highlighted. |
 
 Factories (`DepartmentModelFactory`, `EmployeeModelFactory`) are also used by tests with explicit dates.
+
+**What re-seeding overwrites (PR #3 review, Finding 6).** Every seeder upserts by a natural key, so repeating `db:seed` never duplicates rows. It is **not additive or harmless**, though: each matched record is **updated in place**, and manual edits to it are lost.
+- **Departments** (by name): descriptions are reset to the seeded text.
+- **`ZYL-0001`–`ZYL-0060`** (by code): all fixture fields are replaced, and joining dates are recomputed as offsets from the current business date.
+- **`BND-*`** (by code): all fields are replaced, and joining dates are recalculated from the current business date's cutoff.
+- **Administrator** (by `SEED_ADMIN_EMAIL`): name and password are reset to the configured values.
+
+Unrelated rows are untouched.
+
+**Seeding commands (M3 decision D4; PR #3 review, Finding 1).** Destructive commands run **only** against the testing schema. The documented reset pins its target explicitly, so an inherited `DB_URL` or `DB_DATABASE` cannot redirect it:
+
+```bash
+cd backend
+export DB_PASSWORD="$(php -r 'require "vendor/autoload.php"; echo Dotenv\Dotenv::parse(file_get_contents(".env"))["DB_PASSWORD"] ?? "";')"
+env -u DB_URL DB_CONNECTION=mysql DB_DATABASE=zylu_ems_testing \
+    php artisan migrate:fresh --seed --env=testing --force
+```
+
+`.env.testing` is committed and holds no password, and `--env=testing` loads only that file, so the password is exported from your ignored `backend/.env`. The command parses it with phpdotenv, the same parser Laravel uses. Surrounding quotes and inline comments are removed, and spaces, quotes, `#` and `$` inside the value are kept. The value is captured into the variable and never printed. A variable already in the environment takes precedence over `.env.testing`. (A password ending in a newline is not supported: shell command substitution strips trailing newlines.)
+
+Two further layers enforce this whatever command is typed:
+- **Artisan guard.** `App\Infrastructure\Database\DestructiveCommandGuard` prohibits `migrate:fresh`, `migrate:refresh`, `migrate:reset`, `migrate:rollback` and `db:wipe` unless the **effective** target is MySQL `zylu_ems_testing`.
+  - **Connection:** it judges the connection the command will actually use: the `--database` option if given (an unknown, empty or `::write`-style name is refused), otherwise `DB_CONNECTION`.
+  - **Effective config:** that connection's config with `DB_URL` merged in exactly as Laravel connects.
+  - **Single write endpoint:** read/write splits (`read`/`write`, including `?write[database]=…` in a URL), pooled `direct` endpoints and host or port lists are refused, because each could send writes to another host or database.
+  - **When it runs:** it is re-checked as each command starts, including under `--env=testing`, where Laravel itself doesn't raise command events. Refused commands print "This command is prohibited from running in this environment." and exit with failure before any connection is made.
+- **PHPUnit.** `phpunit.xml` forces `DB_URL` empty alongside `DB_CONNECTION`/`DB_DATABASE`, and `TestingDatabaseGuard` judges the same effective (URL-merged) target.
+
+For the development database `zylu_ems`, use only `php artisan migrate` and `php artisan db:seed` (see "What re-seeding overwrites" above). **Never run `migrate:fresh` against `zylu_ems`.** The guard refuses it.
 
 ## 8. Test database
 
@@ -165,4 +194,4 @@ Feature and repository tests run on a dedicated **MySQL** schema `zylu_ems_testi
 - `joining_date` is `DATE`: a pure calendar date with no timezone (C5).
 - `created_at` and `updated_at` are stored in **UTC**. The connection timezone is forced to `+00:00`, because the local MySQL system timezone is IST.
 - No query uses `CURDATE()` or `NOW()`. The business date comes from the request-scoped `BusinessDate` (backed by the PHP `Clock`) and is passed in as a bound parameter: the highlighted cutoff (ADR-002 §3, §5).
-- The highlighted predicate (`status = 'active' AND joining_date < :cutoff`) is proven equal to the domain policy by a MySQL-backed equivalence test over ~5,800 rows, active and inactive, across leap, non-leap and century dates (ADR-002 §6, TESTING_STRATEGY §5.3).
+- The highlighted predicate (`status = 'active' AND joining_date < :cutoff`) is proven equal to the domain policy by a MySQL-backed equivalence test over about 1,200 rows (±45 days around each tested cutoff), active and inactive, across leap, non-leap and century dates (ADR-002 §6, TESTING_STRATEGY §5.3).

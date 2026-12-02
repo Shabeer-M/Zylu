@@ -51,6 +51,19 @@ class TestingDatabaseIsolationTest extends TestCase
     }
 
     #[Test]
+    public function an_exported_database_url_cannot_redirect_phpunit(): void
+    {
+        // PR #3 review, Finding 1: DB_URL overrode the forced DB_DATABASE at connection level.
+        $process = $this->runProbe('tests/Probes/SelectedDatabaseProbeTest.php', [
+            'DB_URL' => 'mysql://127.0.0.1:3306/zylu_ems',
+        ]);
+
+        $output = $process->getOutput().$process->getErrorOutput();
+
+        $this->assertSame(0, $process->getExitCode(), "The probe failed, so DB_URL redirected the suite:\n".$output);
+    }
+
+    #[Test]
     public function an_unsafe_database_configuration_aborts_before_refresh_database_runs(): void
     {
         $process = $this->runProbe('tests/Probes/UnsafeConfigurationProbeTest.php');
