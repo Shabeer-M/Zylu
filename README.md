@@ -90,7 +90,7 @@ php artisan db:seed              # 8 departments, 60 demo + 8 boundary employees
 
 Rows the seeders don't know about (other codes, departments or users) are left untouched. Seeding can fail with a duplicate error if you've given another record an email that a seeded employee uses. Don't re-seed a database whose demo records you want to keep as edited.
 
-**Never run `php artisan migrate:fresh` against `zylu_ems`.** It drops every table, and the built-in guard refuses it: `migrate:fresh`, `migrate:refresh`, `migrate:reset`, `migrate:rollback` and `db:wipe` only run when the effective target is `zylu_ems_testing`. Destructive resets belong to the testing database only, with the target pinned so an inherited `DB_URL` or `DB_DATABASE` cannot redirect it:
+**Never run `php artisan migrate:fresh` against `zylu_ems`.** It drops every table, and the built-in guard refuses it: `migrate:fresh`, `migrate:refresh`, `migrate:reset`, `migrate:rollback` and `db:wipe` only run when the effective target of the connection they use (including one chosen with `--database`) is a single MySQL `zylu_ems_testing` endpoint. Destructive resets belong to the testing database only, with the target pinned so an inherited `DB_URL` or `DB_DATABASE` cannot redirect it:
 
 ```bash
 env -u DB_URL DB_CONNECTION=mysql DB_DATABASE=zylu_ems_testing \

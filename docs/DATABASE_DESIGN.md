@@ -172,7 +172,11 @@ env -u DB_URL DB_CONNECTION=mysql DB_DATABASE=zylu_ems_testing \
 ```
 
 Two further layers enforce this whatever command is typed:
-- **Artisan guard.** `App\Infrastructure\Database\DestructiveCommandGuard` prohibits `migrate:fresh`, `migrate:refresh`, `migrate:reset`, `migrate:rollback` and `db:wipe` unless the **effective** target is MySQL `zylu_ems_testing`. The effective target is `DB_URL` merged into the connection config exactly as Laravel connects. It is re-checked as each command starts. Refused commands print "This command is prohibited from running in this environment." and exit with failure before any connection is made.
+- **Artisan guard.** `App\Infrastructure\Database\DestructiveCommandGuard` prohibits `migrate:fresh`, `migrate:refresh`, `migrate:reset`, `migrate:rollback` and `db:wipe` unless the **effective** target is MySQL `zylu_ems_testing`.
+  - **Connection:** it judges the connection the command will actually use: the `--database` option if given (an unknown, empty or `::write`-style name is refused), otherwise `DB_CONNECTION`.
+  - **Effective config:** that connection's config with `DB_URL` merged in exactly as Laravel connects.
+  - **Single write endpoint:** read/write splits (`read`/`write`, including `?write[database]=…` in a URL), pooled `direct` endpoints and host or port lists are refused, because each could send writes to another host or database.
+  - **When it runs:** it is re-checked as each command starts, including under `--env=testing`, where Laravel itself doesn't raise command events. Refused commands print "This command is prohibited from running in this environment." and exit with failure before any connection is made.
 - **PHPUnit.** `phpunit.xml` forces `DB_URL` empty alongside `DB_CONNECTION`/`DB_DATABASE`, and `TestingDatabaseGuard` judges the same effective (URL-merged) target.
 
 For the development database `zylu_ems`, use only `php artisan migrate` and `php artisan db:seed` (see "What re-seeding overwrites" above). **Never run `migrate:fresh` against `zylu_ems`.** The guard refuses it.
