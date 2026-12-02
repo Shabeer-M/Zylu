@@ -77,8 +77,9 @@ final class SanctumAuthenticator implements Authenticator
 
     public function startSession(AuthenticatedUser $user): void
     {
+        // SessionGuard::login() calls session()->regenerate(true): new session ID, the pre-login
+        // session destroyed, CSRF token rotated (verified in Laravel 13; asserted by the session tests).
         $this->auth->guard('web')->login(User::query()->findOrFail($user->id));
-        $this->request->session()->regenerate();
     }
 
     public function revokeCurrent(): void
