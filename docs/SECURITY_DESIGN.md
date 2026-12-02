@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | Draft. Web/mobile auth approach confirmed in Phase 1 review (C6, 2026-12-01). Awaiting final spec approval. |
+| Status | Draft. Web/mobile auth approach confirmed in Phase 1 review (C6, 2026-12-01). Implemented through M11 and the UI redesign on the local branch chain; no formal final approval is recorded in this repository, so the status stays Draft pending human review (2026-12-02). |
 | Related | [ADR-003 Authentication](adr/ADR-003-authentication.md) · [API_SPECIFICATION.md §4](API_SPECIFICATION.md#4-authentication) · [PLATFORM_CONFIGURATION.md](PLATFORM_CONFIGURATION.md) |
 
 ## 1. Threat model (scope-appropriate)

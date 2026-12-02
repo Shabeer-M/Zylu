@@ -1,10 +1,9 @@
 # Zylu Employee Management System
 
-> **Status:** M1–M3 are merged.
-> - **M4–M11** (authentication, the departments and employees APIs, and the complete Flutter app) are on stacked feature branches ending at `chore/release-hardening`, awaiting review.
-> - **Verified:** backend tests, Flutter tests and a live API smoke test.
-> - **Not yet run end to end:** the Flutter UI in Chrome and on the Android emulator; see §8 and §12.
-> - **iOS:** configured but not verified (no Xcode).
+> **Status:** M1–M3 are merged into `main`.
+> - **M4–M11 and the UI redesign** (authentication, the departments and employees APIs, the Flutter app, release hardening, and the redesigned interface) are on a single linear chain of local branches ending at `feat/ui-redesign`, awaiting human review. They are not yet merged into `main` (see §12).
+> - **Verified:** backend tests, Flutter tests, a live API smoke test, and the web app in headless Chrome (login, directory, details, edit, deep links, refresh, back and forward; see §8).
+> - **Not verified:** Android emulator/device runs and iOS (no Xcode); see §12.
 
 A Flutter (Android, iOS, Web) + Laravel 13 + MySQL employee directory. **Active employees with more than five calendar years of service are highlighted in green**, with an accessible "More than 5 years" badge. The backend owns the rule. See [ADR-002](docs/adr/ADR-002-employee-highlighting-rule.md).
 
@@ -27,7 +26,9 @@ A Flutter (Android, iOS, Web) + Laravel 13 + MySQL employee directory. **Active 
 - Employee list with search, status, department and long-service filters, and pagination
 - Green highlight + badge for active employees with more than 5 calendar years (strict, leap-day aware)
 - Employee details, create, edit, hard delete with confirmation
-- Responsive layouts for phone, tablet and desktop web
+- Redesigned, white-first interface built on a central design system (tokens, shared components, animated list, illustrated empty, loading and error states), with adaptive navigation: top bar on phones, rail on tablets, sidebar on desktop
+- Summary cards (total, active, inactive, long-service) taken from API totals
+- Responsive layouts for phone, tablet and desktop web; reduced-motion aware
 
 ## 2. Tech stack
 | Layer | Technology |
@@ -45,7 +46,20 @@ docs/      PRD, requirements, API, database, architecture, security, platform, t
 ```
 
 ## 4. Architecture at a glance
-_Summary diagram and link to [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). TBD (M11)._
+```text
+Flutter app (presentation: pages + widgets + BLoC)
+   │  use cases (domain)  →  repository interfaces (domain)
+   ▼
+data layer: repositories + remote data sources + Dio  ──HTTP /api/v1──►  Laravel
+                                                                          Http → Application → Domain
+                                                                          Infrastructure (Eloquent, Sanctum, clock) → MySQL
+```
+
+- **Backend:** Domain (pure PHP) → Application → Infrastructure → Http; the long-service rule lives only in the domain.
+- **Frontend:** feature-first Clean Architecture (`auth`, `departments`, `employees`), BLoC for state, `get_it` for DI, `go_router` for navigation.
+- **Design system** (`frontend/lib/core/theme/`, `frontend/lib/core/widgets/`): `AppColors`, `AppTypography`, `AppSpacing`, `AppRadius`, `AppShadows`, `AppAnimations`, `AppTheme`, plus the shared component library. An architecture test blocks hard-coded colors and date arithmetic in feature code.
+
+Full detail: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## 5. Prerequisites
 PHP **≥ 8.4.1, < 9** (8.6 verified; `composer.json` requires `^8.4.1` because the locked Symfony 8 runtime packages and PHPUnit 13 need PHP 8.4.1+, even though Laravel 13 itself allows 8.3), Composer 2, MySQL 8+, Flutter 3.47+, Android SDK, Chrome, and Xcode for iOS. Details: [docs/PLATFORM_CONFIGURATION.md](docs/PLATFORM_CONFIGURATION.md).
@@ -187,6 +201,22 @@ flutter run -d <device-id> --dart-define-from-file=config/dev.android-device.jso
 flutter run -d "iPhone 16" --dart-define-from-file=config/dev.ios.json
 ```
 
+**Build modes (web).** The API URL is compiled in. A **release** build deliberately requires an `https` `API_BASE_URL` (`config/prod.example.json` is the template); it refuses `http` and shows a "The app is not configured correctly" screen instead of starting. Do not weaken this to test locally. Use a profile build for local checks against `http://localhost:8000`:
+
+```bash
+# Development: hot reload, http API allowed
+flutter run -d chrome --web-port=8080 --dart-define-from-file=config/dev.web.json
+
+# Local visual checks of an optimised build against the http dev API: use profile, not release
+flutter build web --profile --dart-define-from-file=config/dev.web.json
+# serve build/web on http://localhost:8080 with any static server that falls back to index.html
+
+# Release: needs an https API (copy config/prod.example.json to an untracked file and edit it)
+flutter build web --release --dart-define-from-file=config/prod.json
+```
+
+`flutter build web --release --dart-define-from-file=config/dev.web.json` still compiles, but the resulting bundle shows the configuration error screen when opened, because `dev.web.json` uses `http`. That is the intended behaviour. A static server used for deep links must serve `index.html` for unknown paths (the app uses path URLs).
+
 **Backend `.env` for the web client:** `SANCTUM_STATEFUL_DOMAINS=localhost:8080` and `CORS_ALLOWED_ORIGINS=http://localhost:8080`.
 
 **How each client authenticates:**
@@ -202,7 +232,10 @@ flutter run -d "iPhone 16" --dart-define-from-file=config/dev.ios.json
 - details, create and edit (server field errors are shown on their fields), and permanent delete after confirmation;
 - logout;
 - a return to login with a message on any 401;
-- deep links that survive a browser refresh.
+- deep links that survive a browser refresh: every screen has its own URL (`/employees`, `/employees/new`, `/employees/:id`, `/employees/:id/edit`), the address bar follows in-app navigation, browser back and forward work, and an unauthenticated visit to any of them goes to `/login?from=…` and returns there after sign-in;
+- a clear configuration error screen when the build configuration is invalid (never a blank page).
+
+**Interface.** White-first, minimalist, light theme only. Employee directory: header with refresh and *Add employee*, four summary cards, search, filters, sorting, then a list (phones), grid (tablets) or table (wide screens) with a staggered entrance, smooth insert and remove, skeleton loading, hover and press feedback, and illustrated empty, error and offline states. Filters are inline on large screens and open in a bottom sheet on phones. Animations are disabled when the operating system asks for reduced motion.
 
 ## 8. Running tests
 
@@ -259,5 +292,7 @@ Built with Claude Code as the primary coding agent under specification-driven de
 - **Search:** contains-search uses `LIKE` (fine for about 10k rows; FULLTEXT is the upgrade path).
 - **Tokens:** they last 7 days with no refresh token, so mobile users sign in again after expiry.
 - **Failed-login limit:** it is per email + IP, so password spraying across many emails is limited only per email. Behind a proxy, configure trusted proxies.
-- **Web end to end:** the Chrome integration run needs a chromedriver matching the installed Chrome, which wasn't available in this environment. The web flows were verified at the API level (CORS, CSRF cookie, session login and logout) and by widget tests.
+- **Web end to end:** the Flutter `integration_test` run needs a chromedriver matching the installed Chrome, which wasn't available, so that script has **never been run**. Instead, the web app was driven in headless Chrome over the DevTools protocol (login, directory at several widths, details, edit, deep links, refresh, back and forward), plus the API smoke test and widget tests. Hover, keyboard focus and a full create/edit/delete cycle were not exercised in a browser.
+- **Android and iOS:** no emulator or device run has been performed; Android was blocked by disk space during development and iOS by the lack of Xcode. Only host-run tests cover shared code.
+- **Branches:** `main` holds M1–M3. M4 onward and the redesign are on local branches (`feat/backend-auth` … `feat/ui-redesign`) that stack linearly, so merging `feat/ui-redesign` (or each branch in order) brings in all of it.
 - **Re-seeding:** it overwrites the demo data (§6). Never run `migrate:fresh` on the development database; the guard refuses it.

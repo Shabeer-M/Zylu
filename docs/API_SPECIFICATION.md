@@ -2,7 +2,7 @@
 
   | | |
   |---|---|
-  | Status | Draft. Updated for Phase 1 review clarifications C1–C8 and technical review TR1–TR6 (2026-12-01). Awaiting final spec approval. |
+  | Status | Draft. Updated for Phase 1 review clarifications C1–C8 and technical review TR1–TR6 (2026-12-01). Implemented through M11 and the UI redesign on the local branch chain; no formal final approval is recorded in this repository, so the status stays Draft pending human review (2026-12-02). |
   | Base URL | `{API_ORIGIN}/api/v1` (e.g. `http://localhost:8000/api/v1` in development) |
   | Format | JSON, UTF-8. Requests send `Accept: application/json`. JSON is forced for all `/api/*` responses. |
   | Auth | Laravel Sanctum. Bearer token (mobile) or session cookie + XSRF (web). See [SECURITY_DESIGN.md](SECURITY_DESIGN.md). |

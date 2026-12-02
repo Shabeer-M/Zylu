@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | Draft. Updated for Phase 1 review C3, C5–C8 (2026-12-01). Awaiting final spec approval. |
+| Status | Draft. Updated for Phase 1 review C3, C5–C8 (2026-12-01). Implemented through M11 and the UI redesign on the local branch chain; no formal final approval is recorded in this repository, so the status stays Draft pending human review (2026-12-02). |
 | Last verified | 2026-12-01 (read-only inspection of this machine and the package registries, plus dependency-resolution dry runs in a scratch directory) |
 
 ## 1. Toolchain: verified versions

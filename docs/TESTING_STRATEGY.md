@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | Draft. Updated for Phase 1 review clarifications C3, C5, C6, C8, technical review TR1–TR6, and PR #1 review findings M1/M2 (2026-12-01). |
+| Status | Draft. Updated for Phase 1 review clarifications C3, C5, C6, C8, technical review TR1–TR6, and PR #1 review findings M1/M2 (2026-12-01). Implemented through M11; no formal final approval is recorded, so it stays Draft pending human review (2026-12-02). |
 | Principle | Tests are reported as passing **only** after they have actually been executed. Every run used to close a milestone is recorded in `AI_DEVELOPMENT_LOG.md` with the command and summary output. |
 
 ## 1. Approach

@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | Draft. Updated for Phase 1 review clarifications C1–C8 and technical review TR1–TR6 (2026-12-01). Awaiting final spec approval. |
+| Status | Draft. Updated for Phase 1 review clarifications C1–C8 and technical review TR1–TR6 (2026-12-01). Implemented through M11 and the UI redesign on the local branch chain; no formal final approval is recorded in this repository, so the status stays Draft pending human review (2026-12-02). |
 | Last updated | 2026-12-01 |
 | Source | Phase 0 alignment + Phase 1 brief (approved decisions) |
 

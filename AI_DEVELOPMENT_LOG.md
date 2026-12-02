@@ -597,7 +597,7 @@ Also required: deterministic pagination, exact M2 semantics, leap-day persistenc
   - CORS preflight with credentials;
   - CSRF cookie, then cookie login (no token in the response), `me`, logout, then 401;
   - boundary rows on business date 2026-12-02: `BND-CUTOFF` not highlighted, `BND-CUTOFF-MINUS-1D` highlighted, inactive rows never highlighted;
-  - the web build served on `localhost:8080`, with a deep-link refresh returning the app shell.
+  - the SPA fallback (`index.html` for unknown paths) was assumed for deep links. **Correction (2026-12-02):** the earlier claim that the web build was "served" and working was wrong; the build was not exercised in a browser at that time and in fact rendered a blank page (see the audit entry below).
 - **Development database:** the `zylu_ems` snapshot is **identical** to the pre-M4 baseline.
 - **Secrets:** neither the database password nor the demo admin password is in any history, tracked file or working tree file.
 
@@ -606,3 +606,26 @@ Also required: deterministic pagination, exact M2 semantics, leap-day persistenc
 - **Android emulator:** the system image download filled the disk. **The disk is full:** about 228 GB used, under 1 GB free. Gradle (APK build) and the emulator failed with ENOSPC. To keep MySQL and the session working, I removed the system image and AVD I had downloaded, plus the regenerable `frontend/build`. No user files were touched. The Android E2E needs roughly 8 GB free.
 - **iOS:** not verified (no Xcode).
 **Human review:** Pending. Nothing pushed.
+
+## 2026-12-02 — Final audit, UI redesign and post-redesign integration pass
+
+**Prompt (summary):** Audit the finished system, redesign the whole Flutter UI with a centralized design system and animated, responsive screens, then verify Git integration, fix deep links (FF-15) and the blank web release page, correct the documentation, and re-run every check. No push, PR, merge or history rewrite; no database changes.
+**Agent:** Claude Code (Claude Sonnet 5.5)
+
+**Git integration (verified from history):** the branches form one linear chain: `main` (`131162f`, M1–M3) → `feat/backend-auth` (M4) → `feat/backend-departments-api` → `feat/backend-employees-api` → `feat/frontend-foundation` → `feat/frontend-auth` → `feat/frontend-employee-list` → `feat/frontend-employee-crud` → `chore/release-hardening` (`b68044f`) → `feat/ui-redesign` (`b76559e` plus this pass). `git rev-list HEAD..<branch>` is 0 for every local branch, so `feat/ui-redesign` contains all of M4–M11 and release hardening. `main` is 16+ commits behind and was not changed.
+
+**UI redesign (`b76559e`):** design tokens, component library, adaptive navigation (top bar / rail / sidebar), animated employee list (diff-based insert/remove, no re-animation of survivors), summary cards from API totals, redesigned login, details, forms, dialogs and illustrated empty/loading/error states. The business rule stays in the backend (`is_highlighted`, `years_of_service`).
+
+**Fixes in this pass:**
+- **FF-15 (deep links):** pushed routes now update the address bar (`GoRouter.optionURLReflectsImperativeAPIs`, set in the redesign). Verified in headless Chrome: in-app navigation to `/employees/2`, refresh keeps the same employee, back returns to `/employees`, forward returns to the detail, `/employees/:id/edit` loads after a direct visit, an unauthenticated visit to `/employees/5/edit` goes to `/login?from=…` and returns there after sign-in. New `test/core/app_router_test.dart` covers the redirect rules.
+- **Blank web release page:** `main.dart` now catches `AppConfigError` and shows `ConfigErrorApp` (explanation, how to rebuild; deliberately no retry button, since compile-time values cannot change at runtime). The https requirement for release builds is unchanged. Verified in Chrome at 1440, 390 and 320 px using a release build with `dev.web.json`.
+- Three leftover radius literals moved to `AppRadius`; stat-card labels may wrap to two lines (they were truncated at 320 px).
+- **Documentation:** corrected the false "web build served" claim in the M5–M11 entry above; README now documents branch status, the redesigned UI, architecture, build modes (dev / profile / release) and limitations; removed the `TBD (M11)` placeholder; spec status lines no longer say "awaiting approval" and state that no final approval is recorded.
+
+**Verification:**
+- `flutter analyze`: no issues. `flutter test`: see the final report for the count after the last change.
+- Backend (against `zylu_ems_testing` only): PHPUnit 613/613 (2,387 assertions), Pint passed, Larastan 0 errors, `composer validate --strict` valid.
+- Browser (headless Chrome via DevTools protocol, profile build, API on the testing schema): login at 1440/390, directory at 320/390/600/800/1024/1440/1920 (no horizontal overflow), details, edit, new at 320, deep links, refresh, back/forward, config error screen on the release build.
+
+**Not verified:** Android and iOS (no run on any device or emulator); the Flutter `integration_test` (needs chromedriver or an emulator); hover/keyboard focus/Escape and a create-edit-delete cycle in a real browser; reduced motion beyond widget tests.
+**Human review:** Pending. Nothing pushed, no PR.
