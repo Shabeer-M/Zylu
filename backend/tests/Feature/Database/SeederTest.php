@@ -7,7 +7,7 @@ use App\Domain\Employee\Enums\EmploymentStatus;
 use App\Domain\Employee\Services\LongServiceHighlightPolicy;
 use App\Domain\Shared\Time\CalendarDate;
 use App\Domain\Shared\Time\Clock;
-use App\Models\User;
+use App\Infrastructure\Persistence\Models\User;
 use Database\Seeders\AdminUserSeeder;
 use Database\Seeders\BoundaryEmployeeSeeder;
 use Database\Seeders\DatabaseSeeder;

@@ -505,3 +505,127 @@ Also required: deterministic pagination, exact M2 semantics, leap-day persistenc
 - **Secrets:** the password is in no diff, reachable history or tracked file.
 
 **Human review:** Pending. CodeRabbit threads are left for the human.
+
+## 2026-12-02 — M4: Backend authentication (`feat/backend-auth`)
+
+**Prompt (summary):** Implement M4 per the approved plan: decisions A, B, C (failed-login limit), C1 (a success clears the counter), D and E. Sanctum stays in Infrastructure. No registration, no RBAC, no Flutter, no schema change and no destructive commands. Work on the local branch only, with no push or PR.
+**Agent:** Claude Code (Claude Opus 5.5)
+**Baseline:** read-only `zylu_ems` snapshot before any change.
+
+**Commits:**
+- **`7d224f5`, move `User` (decision A):** to `Infrastructure/Persistence/Models` with `#[UseFactory]`; no morph map.
+- **`58e6d09`, Application layer:**
+  - the `Authenticator` and `LoginAttemptLimiter` ports, DTOs and exceptions;
+  - the `Login`, `Logout` and `GetCurrentUser` use cases;
+  - `Login` reserves the attempt before checking credentials and clears it on success.
+- **`f30985c`, Infrastructure:**
+  - `SanctumAuthenticator`, with a dummy hash for unknown emails, per-device token replacement, `expires_at` = now + TTL, session or token revocation, and failures logged with an email hash and IP only;
+  - `CacheLoginAttemptLimiter`;
+  - TTL validation at boot (decision E);
+  - an architecture test confining Sanctum.
+- **`824b3c3`, HTTP layer:**
+  - the controller, request, resources and routes, `statefulApi()` and the `api` limiter;
+  - 401 `INVALID_CREDENTIALS` and 429 with `Retry-After` mappings;
+  - the decision B middleware;
+  - token-mode and limiter feature tests.
+- **`3e4e374`, session mode:** `config/cors.php` and the session/CSRF/CORS tests (decision D). The redundant explicit `regenerate()` was removed.
+- **`e9aa929`, token lifecycle:** the prune schedule and lifecycle tests.
+- **`921d656`, docs:** API spec, requirements, security, architecture, testing strategy, platform config, README and `.env.example`.
+
+**Issues found and fixed during M4** (all in the test harness; production code was unaffected):
+- Laravel's `json()` test helper sends no cookies unless `withCredentials()` is set.
+- The session `Store` and the `session.store`/`auth.driver` singletons survive between test requests, so the first session tests passed through leaked in-memory state.
+  - **Fix:** the browser helper resets them per request, like a new PHP process, and sends cookies with credentials.
+  - **Re-proved by sabotage:** removing `invalidate()` fails the logout test, and removing the decision B middleware fails three tests.
+- Laravel disables CSRF validation under unit tests. `EnforcedCsrfToken`, installed through Sanctum's `validate_csrf_token` hook, makes the 419 test real.
+- **Limiter sabotage** was also caught: verifying before reserving, and not clearing on success, each fail two tests.
+
+**Deviations:**
+- **TTL:** an unset `AUTH_TOKEN_TTL_MINUTES` uses the specified default of 10080, while an empty or invalid value stops boot. Values must be 1–525600, with 365 days as the upper bound.
+- **Binding:** `Authenticator` is bound per resolution rather than scoped, because it reads the current request. ARCHITECTURE is updated.
+- **Session regeneration:** Laravel 13's `SessionGuard::login()` already regenerates the session (new ID, old session destroyed, CSRF rotated), so no explicit call is made. Tests assert all three.
+- **CORS:** with one allowed origin, the CORS library answers foreign preflights with that origin, which browsers reject. The test asserts that the foreign origin and `*` are never echoed.
+
+**Results:**
+- PHPUnit with `DB_PASSWORD`: **550 / 550 passed** (2,138 assertions). By suite: Unit 204, Feature 312, Architecture 34. The focused M4 subset: 158 / 158.
+- The same 550 / 550 passed under each set of hostile exports:
+  - `DB_DATABASE=zylu_ems DB_CONNECTION=sqlite`;
+  - `DB_URL=…/zylu_ems` with `DB_DATABASE=zylu_ems`;
+  - a `DB_URL` carrying `write[database]=zylu_ems`.
+- Without `DB_PASSWORD`: 365 passed, 185 skipped (database tests, D5), 0 failures or errors.
+- Pint passed; Larastan level 6 at 0 errors; `composer validate --strict` valid; 50 links, 0 problems.
+- **Development database:** the `zylu_ems` snapshot is **identical** to the baseline.
+- **Secrets:** the database password is in no diff, history or tracked file, and no `.env` is tracked.
+
+**Not run:** a live `php artisan serve` smoke test against `zylu_ems`. Logins would write session, cache and token rows, and `zylu_ems` has to stay unchanged. The HTTP flows are covered by the feature tests against `zylu_ems_testing`.
+**Human review:** Pending. Not pushed; no PR.
+
+## 2026-12-02 — M5–M11: departments and employees APIs, Flutter app, release hardening
+
+**Prompt (summary):** Finish the whole system today. M5 and M6 backend APIs, M7–M10 Flutter, and M11 integration and documentation, following the approved specs. Stacked feature branches; no push, PR or merge without instruction. Never reset or wipe `zylu_ems`.
+**Agent:** Claude Code (Claude Opus 5.5)
+
+**Branches** (stacked on `feat/backend-auth`; each branch adds its own commits on top of the one before):
+- **`feat/backend-departments-api` (`62ac64c`):** departments CRUD (API spec §6), and the shared paginated envelope with query-preserving links.
+- **`feat/backend-employees-api` (`0153c88`):** employees CRUD (§5).
+  - `ListEmployees` reads the business date once; the highlighted filter uses the policy cutoff, and `AssessLongServiceStatus` gives `is_highlighted`/`years_of_service` for the same date.
+  - `JoiningDateNotInFuture` uses the Asia/Kolkata business date.
+- **`feat/frontend-foundation` (`0e8dc67`):**
+  - Flutter scaffold for Android, iOS and Web;
+  - fail-fast `AppConfig`;
+  - sealed `Failure`/`Result`, `ApiErrorMapper`;
+  - a Dio factory with a browser adapter and XSRF on web, and bearer tokens on mobile;
+  - theme, shared widgets, the debounce transformer and the DI root;
+  - Android debug-only cleartext for loopback hosts and minSdk 23; iOS `NSAllowsLocalNetworking`.
+- **`feat/frontend-auth` (`be0e27a`):** web cookie sessions (CSRF cookie first, no `device_name`, a token in the response is a `ConfigurationFailure`) and mobile secure-storage tokens with a per-install device name. `AuthBloc` handles session expiry (401), with a go_router redirect that keeps deep links.
+- **`feat/frontend-employee-list` (`a20f6cb`):**
+  - all department pages, with the 20-page cap;
+  - `EmployeeListBloc` (restartable loads, 350 ms debounce, droppable paging);
+  - responsive cards or table, the highlight treatment and badge, and the Inactive chip;
+  - every list state.
+- **`feat/frontend-employee-crud` (`52e03d2`):** detail, create/edit forms with server field errors, and delete with a confirmation naming the employee.
+- **`chore/release-hardening`:** the integration test (`integration_test/app_e2e_test.dart`), app names, README run and test instructions, and this entry.
+
+**Verification:**
+- **Backend:** PHPUnit **613/613** (2,387 assertions); by suite, Unit 204, Feature 375, Architecture 34.
+  - Under each set of hostile exports (`DB_DATABASE`/`DB_CONNECTION`, `DB_URL`, and `DB_URL` with `write[database]`): 613/613.
+  - Without `DB_PASSWORD`: 377 passed, 236 skipped, 0 failures.
+  - Pint passed; Larastan level 6 at 0 errors; `composer validate --strict` valid.
+- **Flutter:** `flutter analyze` reports no issues; `flutter test` **71/71** (core, auth, departments, employees, widgets at 3 viewport sizes, architecture). `flutter build web` succeeded.
+- **Live API smoke test** against `zylu_ems_testing`, seeded by the documented reset with a generated demo admin (password kept only in a mode-600 scratchpad file):
+  - token login, logout and revocation;
+  - CORS preflight with credentials;
+  - CSRF cookie, then cookie login (no token in the response), `me`, logout, then 401;
+  - boundary rows on business date 2026-12-02: `BND-CUTOFF` not highlighted, `BND-CUTOFF-MINUS-1D` highlighted, inactive rows never highlighted;
+  - the SPA fallback (`index.html` for unknown paths) was assumed for deep links. **Correction (2026-12-02):** the earlier claim that the web build was "served" and working was wrong; the build was not exercised in a browser at that time and in fact rendered a blank page (see the audit entry below).
+- **Development database:** the `zylu_ems` snapshot is **identical** to the pre-M4 baseline.
+- **Secrets:** neither the database password nor the demo admin password is in any history, tracked file or working tree file.
+
+**Blocked / not run:**
+- **Chrome integration test:** fetching a chromedriver to match Chrome 158 was denied by the permission system, so the Chrome integration run wasn't executed.
+- **Android emulator:** the system image download filled the disk. **The disk is full:** about 228 GB used, under 1 GB free. Gradle (APK build) and the emulator failed with ENOSPC. To keep MySQL and the session working, I removed the system image and AVD I had downloaded, plus the regenerable `frontend/build`. No user files were touched. The Android E2E needs roughly 8 GB free.
+- **iOS:** not verified (no Xcode).
+**Human review:** Pending. Nothing pushed.
+
+## 2026-12-02 — Final audit, UI redesign and post-redesign integration pass
+
+**Prompt (summary):** Audit the finished system, redesign the whole Flutter UI with a centralized design system and animated, responsive screens, then verify Git integration, fix deep links (FF-15) and the blank web release page, correct the documentation, and re-run every check. No push, PR, merge or history rewrite; no database changes.
+**Agent:** Claude Code (Claude Sonnet 5.5)
+
+**Git integration (verified from history):** the branches form one linear chain: `main` (`131162f`, M1–M3) → `feat/backend-auth` (M4) → `feat/backend-departments-api` → `feat/backend-employees-api` → `feat/frontend-foundation` → `feat/frontend-auth` → `feat/frontend-employee-list` → `feat/frontend-employee-crud` → `chore/release-hardening` (`b68044f`) → `feat/ui-redesign` (`b76559e` plus this pass). `git rev-list HEAD..<branch>` is 0 for every local branch, so `feat/ui-redesign` contains all of M4–M11 and release hardening. `main` is 16+ commits behind and was not changed.
+
+**UI redesign (`b76559e`):** design tokens, component library, adaptive navigation (top bar / rail / sidebar), animated employee list (diff-based insert/remove, no re-animation of survivors), summary cards from API totals, redesigned login, details, forms, dialogs and illustrated empty/loading/error states. The business rule stays in the backend (`is_highlighted`, `years_of_service`).
+
+**Fixes in this pass:**
+- **FF-15 (deep links):** pushed routes now update the address bar (`GoRouter.optionURLReflectsImperativeAPIs`, set in the redesign). Verified in headless Chrome: in-app navigation to `/employees/2`, refresh keeps the same employee, back returns to `/employees`, forward returns to the detail, `/employees/:id/edit` loads after a direct visit, an unauthenticated visit to `/employees/5/edit` goes to `/login?from=…` and returns there after sign-in. New `test/core/app_router_test.dart` covers the redirect rules.
+- **Blank web release page:** `main.dart` now catches `AppConfigError` and shows `ConfigErrorApp` (explanation, how to rebuild; deliberately no retry button, since compile-time values cannot change at runtime). The https requirement for release builds is unchanged. Verified in Chrome at 1440, 390 and 320 px using a release build with `dev.web.json`.
+- Three leftover radius literals moved to `AppRadius`; stat-card labels may wrap to two lines (they were truncated at 320 px).
+- **Documentation:** corrected the false "web build served" claim in the M5–M11 entry above; README now documents branch status, the redesigned UI, architecture, build modes (dev / profile / release) and limitations; removed the `TBD (M11)` placeholder; spec status lines no longer say "awaiting approval" and state that no final approval is recorded.
+
+**Verification:**
+- `flutter analyze`: no issues. `flutter test`: see the final report for the count after the last change.
+- Backend (against `zylu_ems_testing` only): PHPUnit 613/613 (2,387 assertions), Pint passed, Larastan 0 errors, `composer validate --strict` valid.
+- Browser (headless Chrome via DevTools protocol, profile build, API on the testing schema): login at 1440/390, directory at 320/390/600/800/1024/1440/1920 (no horizontal overflow), details, edit, new at 320, deep links, refresh, back/forward, config error screen on the release build.
+
+**Not verified:** Android and iOS (no run on any device or emulator); the Flutter `integration_test` (needs chromedriver or an emulator); hover/keyboard focus/Escape and a create-edit-delete cycle in a real browser; reduced motion beyond widget tests.
+**Human review:** Pending. Nothing pushed, no PR.

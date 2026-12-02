@@ -1,6 +1,9 @@
 # Zylu Employee Management System
 
-> **Status:** M1 and M2 are merged. **M3 (backend persistence)** is on `feat/backend-persistence`, awaiting review.
+> **Status:** M1–M3 are merged into `main`.
+> - **M4–M11 and the UI redesign** (authentication, the departments and employees APIs, the Flutter app, release hardening, and the redesigned interface) are on a single linear chain of local branches ending at `feat/ui-redesign`, awaiting human review. They are not yet merged into `main` (see §12).
+> - **Verified:** backend tests, Flutter tests, a live API smoke test, and the web app in headless Chrome (login, directory, details, edit, deep links, refresh, back and forward; see §8).
+> - **Not verified:** Android emulator/device runs and iOS (no Xcode); see §12.
 
 A Flutter (Android, iOS, Web) + Laravel 13 + MySQL employee directory. **Active employees with more than five calendar years of service are highlighted in green**, with an accessible "More than 5 years" badge. The backend owns the rule. See [ADR-002](docs/adr/ADR-002-employee-highlighting-rule.md).
 
@@ -23,7 +26,9 @@ A Flutter (Android, iOS, Web) + Laravel 13 + MySQL employee directory. **Active 
 - Employee list with search, status, department and long-service filters, and pagination
 - Green highlight + badge for active employees with more than 5 calendar years (strict, leap-day aware)
 - Employee details, create, edit, hard delete with confirmation
-- Responsive layouts for phone, tablet and desktop web
+- Redesigned, white-first interface built on a central design system (tokens, shared components, animated list, illustrated empty, loading and error states), with adaptive navigation: top bar on phones, rail on tablets, sidebar on desktop
+- Summary cards (total, active, inactive, long-service) taken from API totals
+- Responsive layouts for phone, tablet and desktop web; reduced-motion aware
 
 ## 2. Tech stack
 | Layer | Technology |
@@ -41,7 +46,20 @@ docs/      PRD, requirements, API, database, architecture, security, platform, t
 ```
 
 ## 4. Architecture at a glance
-_Summary diagram and link to [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). TBD (M11)._
+```text
+Flutter app (presentation: pages + widgets + BLoC)
+   │  use cases (domain)  →  repository interfaces (domain)
+   ▼
+data layer: repositories + remote data sources + Dio  ──HTTP /api/v1──►  Laravel
+                                                                          Http → Application → Domain
+                                                                          Infrastructure (Eloquent, Sanctum, clock) → MySQL
+```
+
+- **Backend:** Domain (pure PHP) → Application → Infrastructure → Http; the long-service rule lives only in the domain.
+- **Frontend:** feature-first Clean Architecture (`auth`, `departments`, `employees`), BLoC for state, `get_it` for DI, `go_router` for navigation.
+- **Design system** (`frontend/lib/core/theme/`, `frontend/lib/core/widgets/`): `AppColors`, `AppTypography`, `AppSpacing`, `AppRadius`, `AppShadows`, `AppAnimations`, `AppTheme`, plus the shared component library. An architecture test blocks hard-coded colors and date arithmetic in feature code.
+
+Full detail: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## 5. Prerequisites
 PHP **≥ 8.4.1, < 9** (8.6 verified; `composer.json` requires `^8.4.1` because the locked Symfony 8 runtime packages and PHPUnit 13 need PHP 8.4.1+, even though Laravel 13 itself allows 8.3), Composer 2, MySQL 8+, Flutter 3.47+, Android SDK, Chrome, and Xcode for iOS. Details: [docs/PLATFORM_CONFIGURATION.md](docs/PLATFORM_CONFIGURATION.md).
@@ -107,9 +125,27 @@ curl -i http://127.0.0.1:8000/up                     # 200 health check
 curl -i http://127.0.0.1:8000/api/v1/unknown         # 404 {"message": "...", "code": "NOT_FOUND"}
 ```
 
-At M1 the API has **no business endpoints**. They arrive with authentication (M4), departments (M5) and employees (M6).
+**Authentication (M4).** The endpoints are `POST /api/v1/auth/login`, `POST /api/v1/auth/logout` and `GET /api/v1/auth/me` (API_SPECIFICATION §4). Departments (M5) and employees (M6) follow.
+- **Mobile (token mode):**
+  - Log in without a web `Origin`, sending `device_name`.
+  - The response contains a bearer token with `expires_at` = now + `AUTH_TOKEN_TTL_MINUTES` (default 7 days). Logging in again from the same device replaces that device's token.
+  - Logout revokes only the current token.
+- **Web (session mode):** from the `SANCTUM_STATEFUL_DOMAINS` origin, call `GET /sanctum/csrf-cookie` first, then log in with the `X-XSRF-TOKEN` header.
+  - The response never contains a token.
+  - Logout destroys the session and rotates the CSRF token.
+  - A web-origin request that also carries a bearer token is refused with `401`.
+- **Failed-login limit:** after 5 failed logins per email + IP within a minute, the next attempt returns `429` with `Retry-After`, without checking the password. A successful login clears the count.
+- **No registration:** there is no registration route. Administrators come only from `AdminUserSeeder`.
+- **Local `.env`:** add `CORS_ALLOWED_ORIGINS=http://localhost:8080` (see `.env.example`). Without it, no browser origin is allowed.
 
-### Backend structure (M3)
+```bash
+# token mode (as the mobile app does); needs a provisioned administrator
+curl -s -X POST http://localhost:8000/api/v1/auth/login -H 'Accept: application/json' \
+     -d email=admin@example.com -d password='…' -d device_name=cli
+curl -s http://localhost:8000/api/v1/auth/me -H 'Accept: application/json' -H 'Authorization: Bearer <token>'
+```
+
+### Backend structure (M4)
 
 ```text
 backend/
@@ -121,28 +157,85 @@ backend/
 │   │   │                                       EmployeeCriteria, HighlightFilter, EmployeeSort, EmployeeRepository, exceptions
 │   │   └── Department/                         Department, DepartmentSummary, DepartmentCriteria, DepartmentSort,
 │   │                                           DepartmentRepository, exceptions
-│   ├── Application/                            BusinessDate, AssessLongServiceStatus (+ LongServiceStatus DTO)
+│   ├── Application/                            BusinessDate, AssessLongServiceStatus (+ LongServiceStatus DTO),
+│   │                                           Auth (Authenticator + LoginAttemptLimiter ports, Login/Logout/GetCurrentUser, DTOs)
 │   ├── Infrastructure/
-│   │   ├── Persistence/                        Models (Eloquent), Mappers, Repositories (Eloquent adapters),
+│   │   ├── Persistence/                        Models (Eloquent, incl. User with Sanctum HasApiTokens), Mappers, Repositories,
 │   │   │                                       Support (LikePattern, ConstraintViolation)
+│   │   ├── Auth/                               SanctumAuthenticator (the only Sanctum code), CacheLoginAttemptLimiter
 │   │   ├── Time/SystemClock.php                current instant → Asia/Kolkata date (the only clock read)
-│   │   └── Providers/DomainServiceProvider.php Clock, BusinessDate (scoped), policy, repositories
-│   ├── Http/                                   ApiExceptionRenderer, ForceJsonResponse, ApiErrorResponse,
-│   │                                           ResetBusinessDate (first global middleware; no endpoints yet)
-│   ├── Models/User.php                         Sanctum HasApiTokens (moves to Infrastructure in M4)
-│   └── Providers/AppServiceProvider.php        validates BUSINESS_TIMEZONE at boot
-├── config/seeding.php                          admin provisioning from SEED_ADMIN_* (no defaults)
+│   │   └── Providers/DomainServiceProvider.php Clock, BusinessDate (scoped), policy, repositories, auth ports
+│   ├── Http/                                   AuthController, LoginRequest, User/Login resources, ApiExceptionRenderer,
+│   │                                           ForceJsonResponse, ResetBusinessDate, RejectBearerTokensOnStatefulRequests
+│   └── Providers/AppServiceProvider.php        validates BUSINESS_TIMEZONE and AUTH_TOKEN_TTL_MINUTES; `api` limiter
+├── config/                                     seeding.php (SEED_ADMIN_*), auth_tokens.php (token TTL), cors.php (allow-list)
 ├── database/
 │   ├── migrations/                             users, cache, tokens, departments, employees
 │   ├── factories/                              DepartmentModelFactory, EmployeeModelFactory
 │   └── seeders/                                Admin, Department, Employee, BoundaryEmployee, Database
-└── tests/                                      Unit, Feature (Api, Database, Persistence, Time), Architecture, Support, Probes
+└── tests/                                      Unit, Feature (Api incl. V1/Auth, Auth, Database, Persistence, Time), Architecture, Support, Probes
 ```
 
 **Long-service rule (ADR-002):** an employee is highlighted iff they are `active` **and** the business date (Asia/Kolkata) is strictly after their fifth calendar anniversary. A 29 February joiner's anniversary is 28 February in non-leap years. The database filter cutoff (M6) is `today − 5 years`, with 29 February rolling to 1 March. Persistence is in place (M3); the API arrives in M5–M6.
 
 ## 7. Frontend setup
-_TBD (M7):_ `flutter pub get` → run with `--dart-define-from-file=config/dev.<platform>.json`. Notes for the Android emulator (`10.0.2.2`), iOS simulator, Web (`--web-port=8080`) and physical devices (`adb reverse`).
+
+Flutter 3.47 / Dart 3.13 (from `frontend/`). The API must be running on port 8000 (§6). Configuration comes only from `--dart-define-from-file`; the app stops at startup if it's missing (PLATFORM_CONFIGURATION §3).
+
+```bash
+cd frontend
+flutter pub get
+
+# Web (Chrome). Fixed port 8080, and always open http://localhost:8080 (not 127.0.0.1),
+# so the session cookie is same-site.
+flutter run -d chrome --web-port=8080 --dart-define-from-file=config/dev.web.json
+
+# Android emulator (the API is reached through 10.0.2.2)
+flutter run -d emulator-5554 --dart-define-from-file=config/dev.android.json
+
+# Physical Android device over USB, with no IP address needed
+adb reverse tcp:8000 tcp:8000
+flutter run -d <device-id> --dart-define-from-file=config/dev.android-device.json
+
+# iOS simulator: configured, NOT verified here (requires Xcode)
+flutter run -d "iPhone 16" --dart-define-from-file=config/dev.ios.json
+```
+
+**Build modes (web).** The API URL is compiled in. A **release** build deliberately requires an `https` `API_BASE_URL` (`config/prod.example.json` is the template); it refuses `http` and shows a "The app is not configured correctly" screen instead of starting. Do not weaken this to test locally. Use a profile build for local checks against `http://localhost:8000`:
+
+```bash
+# Development: hot reload, http API allowed
+flutter run -d chrome --web-port=8080 --dart-define-from-file=config/dev.web.json
+
+# Local visual checks of an optimised build against the http dev API: use profile, not release
+flutter build web --profile --dart-define-from-file=config/dev.web.json
+# serve build/web on http://localhost:8080 with any static server that falls back to index.html
+
+# Release: needs an https API (copy config/prod.example.json to an untracked file and edit it)
+flutter build web --release --dart-define-from-file=config/prod.json
+```
+
+`flutter build web --release --dart-define-from-file=config/dev.web.json` still compiles, but the resulting bundle shows the configuration error screen when opened, because `dev.web.json` uses `http`. That is the intended behaviour. A static server used for deep links must serve `index.html` for unknown paths (the app uses path URLs).
+
+**Backend `.env` for the web client:** `SANCTUM_STATEFUL_DOMAINS=localhost:8080` and `CORS_ALLOWED_ORIGINS=http://localhost:8080`.
+
+**How each client authenticates:**
+- **Web:** Sanctum cookie session with CSRF. The web client never sends `device_name`, never stores a token, and treats a token in the login response as a misconfiguration.
+- **Android and iOS:** bearer tokens kept only in the Keychain or Keystore (`flutter_secure_storage`), with a stable per-install `device_name`.
+
+**Highlighting:** the app shows the API's `is_highlighted` and `years_of_service`. It never computes them; an architecture test forbids date arithmetic in the employees feature.
+
+**What the app does:**
+- login, with the session restored on start;
+- an employee list with debounced search, status, department and "More than 5 years" filters, sorting, infinite scroll and a "Load more" fallback, and pull to refresh;
+- cards on phones and tablets, and a table on wide screens;
+- details, create and edit (server field errors are shown on their fields), and permanent delete after confirmation;
+- logout;
+- a return to login with a message on any 401;
+- deep links that survive a browser refresh: every screen has its own URL (`/employees`, `/employees/new`, `/employees/:id`, `/employees/:id/edit`), the address bar follows in-app navigation, browser back and forward work, and an unauthenticated visit to any of them goes to `/login?from=…` and returns there after sign-in;
+- a clear configuration error screen when the build configuration is invalid (never a blank page).
+
+**Interface.** White-first, minimalist, light theme only. Employee directory: header with refresh and *Add employee*, four summary cards, search, filters, sorting, then a list (phones), grid (tablets) or table (wide screens) with a staggered entrance, smooth insert and remove, skeleton loading, hover and press feedback, and illustrated empty, error and offline states. Filters are inline on large screens and open in a bottom sheet on phones. Animations are disabled when the operating system asks for reduced motion.
 
 ## 8. Running tests
 
@@ -168,7 +261,20 @@ composer validate --strict
 - Architecture guards are **mandatory**: a missing Domain, Application, Infrastructure or Http layer fails the suite. Nothing is skipped for a missing directory.
 - In agent environments, `laravel/pao` prints PHPUnit results as compact JSON. In a normal terminal, output is the standard PHPUnit format.
 
-Flutter: _TBD (M7)._ Strategy: [docs/TESTING_STRATEGY.md](docs/TESTING_STRATEGY.md).
+Flutter (from `frontend/`):
+
+```bash
+flutter analyze                       # lints, must report no issues
+flutter test                          # unit, BLoC, widget and architecture tests (host)
+
+# End-to-end against a running, seeded API with a provisioned administrator:
+# login → highlighted boundary rows → create → edit → delete → logout.
+# Credentials are passed on the command line only and are never committed.
+flutter test integration_test -d emulator-5554 --dart-define-from-file=config/dev.android.json \
+  --dart-define=E2E_ADMIN_EMAIL=admin@example.com --dart-define=E2E_ADMIN_PASSWORD='…'
+```
+
+For a disposable end-to-end environment, seed the **testing** schema with the documented reset command (§6), with `SEED_ADMIN_EMAIL` and `SEED_ADMIN_PASSWORD` exported. Then serve the API with `DB_DATABASE=zylu_ems_testing`. This leaves your development data untouched. Strategy: [docs/TESTING_STRATEGY.md](docs/TESTING_STRATEGY.md).
 
 ## 9. API reference
 [docs/API_SPECIFICATION.md](docs/API_SPECIFICATION.md). Base path `/api/v1`.
@@ -183,4 +289,10 @@ Built with Claude Code as the primary coding agent under specification-driven de
 - Single Administrator role by design. No registration, as accounts are seeded or operator-provisioned.
 - Departments are managed through the API. The Flutter app uses them read-only.
 - **iOS:** a supported target platform, but **not verified** in this assessment. Xcode was not available, so iOS verification is pending an environment with Xcode installed.
-- _TBD (M11):_ contains-search is not full-text, and so on.
+- **Search:** contains-search uses `LIKE` (fine for about 10k rows; FULLTEXT is the upgrade path).
+- **Tokens:** they last 7 days with no refresh token, so mobile users sign in again after expiry.
+- **Failed-login limit:** it is per email + IP, so password spraying across many emails is limited only per email. Behind a proxy, configure trusted proxies.
+- **Web end to end:** the Flutter `integration_test` run needs a chromedriver matching the installed Chrome, which wasn't available, so that script has **never been run**. Instead, the web app was driven in headless Chrome over the DevTools protocol (login, directory at several widths, details, edit, deep links, refresh, back and forward), plus the API smoke test and widget tests. Hover, keyboard focus and a full create/edit/delete cycle were not exercised in a browser.
+- **Android and iOS:** no emulator or device run has been performed; Android was blocked by disk space during development and iOS by the lack of Xcode. Only host-run tests cover shared code.
+- **Branches:** `main` holds M1–M3. M4 onward and the redesign are on local branches (`feat/backend-auth` … `feat/ui-redesign`) that stack linearly, so merging `feat/ui-redesign` (or each branch in order) brings in all of it.
+- **Re-seeding:** it overwrites the demo data (§6). Never run `migrate:fresh` on the development database; the guard refuses it.

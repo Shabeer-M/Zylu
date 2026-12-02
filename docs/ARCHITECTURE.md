@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | Draft. Updated for Phase 1 review clarifications and technical review TR1–TR6 (2026-12-01). Awaiting final spec approval. |
+| Status | Draft. Updated for Phase 1 review clarifications and technical review TR1–TR6 (2026-12-01). Implemented through M11 and the UI redesign on the local branch chain; no formal final approval is recorded in this repository, so the status stays Draft pending human review (2026-12-02). |
 | Last updated | 2026-12-01 |
 | ADRs | [001 Clean Architecture](adr/ADR-001-clean-architecture.md) · [002 Highlighting](adr/ADR-002-employee-highlighting-rule.md) · [003 Auth](adr/ADR-003-authentication.md) · [004 Database](adr/ADR-004-database-design.md) · [005 Flutter](adr/ADR-005-flutter-architecture.md) |
 
@@ -93,16 +93,17 @@ backend/
 │   │   │   ├── UseCases/        ListDepartments, GetDepartment, CreateDepartment, UpdateDepartment, DeleteDepartment
 │   │   │   └── DTOs/            DepartmentInput, DepartmentListCriteria, DepartmentOutput
 │   │   └── Auth/
-│   │       ├── Contracts/       Authenticator.php                 ✱ (port)
-│   │       ├── UseCases/        Login, Logout, GetCurrentUser
-│   │       └── DTOs/            Credentials, AuthenticatedUser, LoginResult
+│   │       ├── Contracts/       Authenticator.php, LoginAttemptLimiter.php   ✱ (ports)
+│   │       ├── UseCases/        Login (incl. failed-login limit), Logout, GetCurrentUser
+│   │       ├── DTOs/            AuthMode, Credentials, AuthenticatedUser, IssuedToken, LoginResult, LoginThrottleKey
+│   │       └── Exceptions/      InvalidCredentials, TooManyLoginAttempts, Unauthenticated
 │   │
 │   ├── Infrastructure/
 │   │   ├── Persistence/
 │   │   │   ├── Models/          EmployeeModel, DepartmentModel, User (Sanctum HasApiTokens)
 │   │   │   ├── Repositories/    EloquentEmployeeRepository, EloquentDepartmentRepository
 │   │   │   └── Mappers/         EmployeeMapper, DepartmentMapper
-│   │   ├── Auth/                SanctumAuthenticator.php          ✱
+│   │   ├── Auth/                SanctumAuthenticator.php, CacheLoginAttemptLimiter.php   ✱
 │   │   ├── Time/                SystemClock.php                   ✱
 │   │   └── Providers/           DomainServiceProvider.php (all interface → implementation bindings)
 │   │
@@ -190,7 +191,8 @@ All bindings are in `Infrastructure/Providers/DomainServiceProvider`:
 | `BusinessDate` | concrete (memoises `Clock`) | **scoped** (one per request, Octane request or queued job) |
 | `EmployeeRepository` | `EloquentEmployeeRepository` | scoped (per request) |
 | `DepartmentRepository` | `EloquentDepartmentRepository` | scoped |
-| `Authenticator` | `SanctumAuthenticator` | scoped |
+| `Authenticator` | `SanctumAuthenticator` | per resolution (`bind`): it reads the current request (M4) |
+| `LoginAttemptLimiter` | `CacheLoginAttemptLimiter` (Laravel `RateLimiter`, cache-backed) | per resolution |
 | `LongServiceHighlightPolicy` | concrete (no interface; pure) | singleton |
 
 Use cases are concrete classes resolved by Laravel's autowiring. No interfaces are needed for them.
@@ -261,7 +263,7 @@ frontend/
 | `core/routing` (go_router) | Web needs URL-addressable routes, deep links and refresh (FF-15), plus a central auth redirect. go_router is maintained by the Flutter team. |
 | `core/session` | A 401 detected in a Dio interceptor must reach `AuthBloc` without the network layer importing presentation code. A small `SessionExpiryNotifier` stream decouples them. |
 | `core/pagination` | `Page<T>` is shared by employees and departments, so it is not duplicated per feature. |
-| `core/widgets` | Loading, error, empty and confirm widgets are reused by every feature. |
+| `core/widgets`, `core/theme` | The design system (tokens, `AppTheme`) and the shared component library (buttons, fields, cards, chips, dialogs, skeletons, illustrated empty/loading/error states, `ResponsiveScaffold`, the animated items sliver) are reused by every feature (UI redesign, 2026-12-02). |
 | `departments` presentation = one `DepartmentOptionsBloc` | Flutter consumes departments read-only (A8). The complete list is loaded once per employees shell and shared by filter and form, which avoids duplicate calls (rule 11). |
 | `session_store` abstraction with `secure_*` and `browser_*` | Mobile keeps a bearer token in secure storage. Web relies on an HttpOnly cookie and stores no token (ADR-003). `BrowserSessionStore` has no token-writing method. The web auth repository rejects token responses with `ConfigurationFailure` (SECURITY_DESIGN §2.4). |
 

@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | Draft. Updated for Phase 1 review clarifications C5, C7 and technical review TR1, TR2, TR5 (2026-12-01). Awaiting final spec approval. |
+| Status | Draft. Updated for Phase 1 review clarifications C5, C7 and technical review TR1, TR2, TR5 (2026-12-01). Implemented through M11 and the UI redesign on the local branch chain; no formal final approval is recorded in this repository, so the status stays Draft pending human review (2026-12-02). |
 | Engine | MySQL (local server 26.10.0 verified running), InnoDB, `utf8mb4` / `utf8mb4_0900_ai_ci` |
 | Related | [ADR-004](adr/ADR-004-database-design.md) · [ADR-002](adr/ADR-002-employee-highlighting-rule.md) |
 

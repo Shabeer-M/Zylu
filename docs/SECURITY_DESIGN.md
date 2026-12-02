@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | Draft. Web/mobile auth approach confirmed in Phase 1 review (C6, 2026-12-01). Awaiting final spec approval. |
+| Status | Draft. Web/mobile auth approach confirmed in Phase 1 review (C6, 2026-12-01). Implemented through M11 and the UI redesign on the local branch chain; no formal final approval is recorded in this repository, so the status stays Draft pending human review (2026-12-02). |
 | Related | [ADR-003 Authentication](adr/ADR-003-authentication.md) · [API_SPECIFICATION.md §4](API_SPECIFICATION.md#4-authentication) · [PLATFORM_CONFIGURATION.md](PLATFORM_CONFIGURATION.md) |
 
 ## 1. Threat model (scope-appropriate)
@@ -10,7 +10,7 @@
 | Asset | Threat | Primary control |
 |---|---|---|
 | Employee PII (names, emails, phones) | Unauthenticated access | `auth:sanctum` on every employee and department route |
-| Credentials | Brute force, credential stuffing | Login rate limit (5/min per email+IP), bcrypt hashing, generic error messages |
+| Credentials | Brute force, credential stuffing | Failed-login limit (5 failed attempts/min per normalised email + IP; the 6th is refused without checking credentials), bcrypt hashing, generic error messages with equal hash work for unknown emails |
 | Access tokens (mobile) | Theft from device storage or logs | Keychain/Keystore via `flutter_secure_storage`. Never logged. Per-token `expires_at` (7 days). Revoked on logout. |
 | Token issuance | Non-official clients requesting tokens | **Not preventable by design** (§2.4). Bounded by credential secrecy, rate limiting, expiry and revocation. |
 | Session (web) | Token theft via XSS | HttpOnly session cookie. **No token in JS-readable storage.** |
@@ -37,7 +37,7 @@ sequenceDiagram
     participant App as Flutter (mobile)
     participant API as Laravel
     App->>API: POST /api/v1/auth/login {email, password, device_name}
-    API->>API: throttle:login → verify bcrypt hash
+    API->>API: failed-login limiter (reserve) → verify bcrypt hash → clear limiter
     API->>API: revoke existing tokens with same (user, device_name)
     API-->>App: 200 {user, token{access_token, expires_at}}
     App->>App: store token in Keychain/Keystore
@@ -79,7 +79,7 @@ sequenceDiagram
     B->>API: GET /sanctum/csrf-cookie (withCredentials)
     API-->>B: 204 Set-Cookie: XSRF-TOKEN (JS-readable), laravel_session (HttpOnly)
     B->>API: POST /api/v1/auth/login {email,password}  X-XSRF-TOKEN, Origin=app origin
-    API->>API: statefulApi → session started → Auth::guard('web')->attempt → session()->regenerate()
+    API->>API: statefulApi → session + CSRF check → failed-login limiter → verify hash → guard('web')->login() (regenerates the session ID, destroys the old session, rotates the CSRF token)
     API-->>B: 200 {user}  Set-Cookie: laravel_session (rotated)
     B->>API: GET /api/v1/employees (cookies + X-XSRF-TOKEN)
     API-->>B: 200
@@ -143,7 +143,16 @@ All values must be consistent. A mismatch in any one breaks web login.
 
 **Actual controls on credentials and tokens:**
 - Credential secrecy and bcrypt hashing.
-- Login rate limiting (5/min per email+IP) and generic failure responses.
+- **Failed-login limiting** (M4 decisions C and C1):
+  - at most 5 failed attempts per normalised email + IP per minute;
+  - the next attempt is refused with `429` **before** credentials are checked;
+  - successes don't count and clear the counter.
+- Generic failure responses.
+- **No mixed credentials** (M4 decision B): a stateful (web-origin) request carrying a bearer token is refused with `401`. This stops the API from silently switching between session and token authentication for the web origin. It isn't an access control (see above).
+
+**Known limits of the failed-login limiter** (accepted for this scope):
+- **Password spraying:** one IP trying many *different* emails is limited only per email.
+- **Proxies:** behind a reverse proxy, the client IP needs trusted proxies configured. Otherwise every client shares the proxy's IP, so one client's failures could lock out others for that email.
 - Token expiry (`expires_at`, 7 days) and server-side revocation on logout.
 - HTTPS in production.
 - Token scope equal to the authenticating user. With one Administrator role, a token grants nothing the credentials did not already grant.
@@ -153,11 +162,13 @@ Tests that enforce this policy are listed in [TESTING_STRATEGY.md §5.5 and §6]
 
 ## 3. Backend implementation outline
 
-- `bootstrap/app.php`: `->withMiddleware(fn ($m) => $m->statefulApi())`, plus API rate limiters defined in `AppServiceProvider::boot()` (`RateLimiter::for('login'|'api')`).
+- **`bootstrap/app.php`:** `$m->statefulApi()`, plus `RejectBearerTokensOnStatefulRequests` appended to the `api` group (decision B).
+- **`AppServiceProvider::boot()`:** the `api` rate limiter (`RateLimiter::for('api')`).
+- **Failed-login limit:** enforced by the `Login` use case through the `LoginAttemptLimiter` port, implemented by `CacheLoginAttemptLimiter` on Laravel's cache-backed `RateLimiter`.
 - `routes/api.php`:
   ```text
   /api/v1
-    POST auth/login            throttle:login
+    POST auth/login            (failed-login limit in the Login use case)
     middleware auth:sanctum, throttle:api
       POST auth/logout
       GET  auth/me
@@ -173,7 +184,7 @@ Tests that enforce this policy are listed in [TESTING_STRATEGY.md §5.5 and §6]
   `SanctumAuthenticator` implements this port:
   - `Hash::check` to verify credentials.
   - Same-device token deletion, then `createToken($deviceName, ['*'], $expiresAt)` (see §2.1).
-  - `Auth::guard('web')->login()` plus session regeneration for session mode.
+  - `Auth::guard('web')->login()` for session mode. In Laravel 13 it regenerates the session ID, destroys the pre-login session and rotates the CSRF token itself; tests assert all three.
   - `revokeCurrent()`, which branches on `currentAccessToken()`: a `PersonalAccessToken` is deleted, while a `TransientToken` triggers web-guard logout, session invalidation and CSRF regeneration.
   
   For login, the controller decides the mode with `$request->hasSession()` and passes it to the use case.
@@ -218,7 +229,7 @@ Native mobile apps are not subject to CORS.
 |---|---|---|
 | Wrong credentials | `401 INVALID_CREDENTIALS` | Inline form error "Email or password is incorrect". The `UnauthorizedInterceptor` **ignores** `/auth/login`. |
 | Missing, expired or revoked token or session | `401 UNAUTHENTICATED` | Clear the session store, notify `AuthBloc` → redirect to login with "Your session has expired" |
-| Too many attempts | `429` + `Retry-After` | "Too many attempts. Try again in N seconds." |
+| Too many failed attempts (5 per minute per email + IP) | `429 TOO_MANY_REQUESTS` + `Retry-After` | "Too many attempts. Try again in N seconds." |
 | CSRF mismatch (web) | `419 CSRF_TOKEN_MISMATCH` | Refetch `/sanctum/csrf-cookie` once and retry, otherwise show an error |
 
 ## 9. Transport and platform hardening

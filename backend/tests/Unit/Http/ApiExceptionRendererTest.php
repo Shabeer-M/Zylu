@@ -2,6 +2,9 @@
 
 namespace Tests\Unit\Http;
 
+use App\Application\Auth\Exceptions\InvalidCredentials;
+use App\Application\Auth\Exceptions\TooManyLoginAttempts;
+use App\Application\Auth\Exceptions\Unauthenticated;
 use App\Http\Exceptions\ApiExceptionRenderer;
 use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Http\JsonResponse;
@@ -100,6 +103,37 @@ class ApiExceptionRendererTest extends TestCase
 
         $this->assertNotNull($response);
         $this->assertSame('42', $response->headers->get('Retry-After'));
+    }
+
+    #[Test]
+    public function invalid_credentials_become_a_generic_401(): void
+    {
+        $response = (new ApiExceptionRenderer(debug: true))->render(new InvalidCredentials, Request::create('/api/v1/auth/login'));
+
+        $this->assertNotNull($response);
+        $this->assertSame(401, $response->getStatusCode());
+        $this->assertSame(['message' => 'The provided credentials are incorrect.', 'code' => 'INVALID_CREDENTIALS'], $response->getData(true));
+    }
+
+    #[Test]
+    public function too_many_login_attempts_become_429_with_retry_after(): void
+    {
+        $response = (new ApiExceptionRenderer(debug: false))->render(new TooManyLoginAttempts(37), Request::create('/api/v1/auth/login'));
+
+        $this->assertNotNull($response);
+        $this->assertSame(429, $response->getStatusCode());
+        $this->assertSame('37', $response->headers->get('Retry-After'));
+        $this->assertSame(['message' => 'Too many requests. Please try again later.', 'code' => 'TOO_MANY_REQUESTS'], $response->getData(true));
+    }
+
+    #[Test]
+    public function an_application_unauthenticated_exception_becomes_401_unauthenticated(): void
+    {
+        $response = (new ApiExceptionRenderer(debug: false))->render(new Unauthenticated, Request::create('/api/v1/auth/me'));
+
+        $this->assertNotNull($response);
+        $this->assertSame(401, $response->getStatusCode());
+        $this->assertSame(['message' => 'Unauthenticated.', 'code' => 'UNAUTHENTICATED'], $response->getData(true));
     }
 
     #[Test]

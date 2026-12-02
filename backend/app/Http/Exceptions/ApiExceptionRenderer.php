@@ -2,6 +2,15 @@
 
 namespace App\Http\Exceptions;
 
+use App\Application\Auth\Exceptions\InvalidCredentials;
+use App\Application\Auth\Exceptions\TooManyLoginAttempts;
+use App\Application\Auth\Exceptions\Unauthenticated;
+use App\Domain\Department\Exceptions\DepartmentHasEmployees;
+use App\Domain\Department\Exceptions\DepartmentNotFound;
+use App\Domain\Department\Exceptions\DuplicateDepartment;
+use App\Domain\Employee\Exceptions\DuplicateEmployee;
+use App\Domain\Employee\Exceptions\EmployeeNotFound;
+use App\Domain\Shared\Pagination\InvalidPageRequest;
 use App\Http\Responses\ApiErrorResponse;
 use Illuminate\Auth\AuthenticationException;
 use Illuminate\Http\Exceptions\HttpResponseException;
@@ -21,9 +30,10 @@ use Throwable;
  * ModelNotFoundException → 404, AuthorizationException → 403 and
  * TokenMismatchException → 419 before render callbacks run.
  *
- * Domain-specific codes (EMPLOYEE_NOT_FOUND, DEPARTMENT_HAS_EMPLOYEES,
- * DUPLICATE_EMPLOYEE, INVALID_CREDENTIALS, ...) are added with their features
- * in M4–M6 as explicit mappings here; Domain exceptions never carry HTTP knowledge.
+ * Feature-specific codes are explicit mappings here, added with their features: M4 maps
+ * InvalidCredentials → 401 INVALID_CREDENTIALS and TooManyLoginAttempts → 429 with
+ * Retry-After; EMPLOYEE_NOT_FOUND, DEPARTMENT_HAS_EMPLOYEES, ... follow in M5–M6.
+ * Domain and Application exceptions never carry HTTP knowledge.
  */
 final class ApiExceptionRenderer
 {
@@ -60,7 +70,39 @@ final class ApiExceptionRenderer
                 $exception->getMessage(),
                 errors: $exception->errors(),
             ),
-            $exception instanceof AuthenticationException => ApiErrorResponse::make(
+            $exception instanceof InvalidCredentials => ApiErrorResponse::make(
+                Response::HTTP_UNAUTHORIZED,
+                'INVALID_CREDENTIALS',
+                'The provided credentials are incorrect.',
+            ),
+            $exception instanceof TooManyLoginAttempts => ApiErrorResponse::make(
+                Response::HTTP_TOO_MANY_REQUESTS,
+                ...self::HTTP_STATUS_ERRORS[Response::HTTP_TOO_MANY_REQUESTS],
+                headers: ['Retry-After' => $exception->retryAfterSeconds],
+            ),
+            $exception instanceof EmployeeNotFound => ApiErrorResponse::make(
+                Response::HTTP_NOT_FOUND, 'EMPLOYEE_NOT_FOUND', 'Employee not found.',
+            ),
+            // Validation reports taken codes/emails as 422; this is the race backstop (§3).
+            $exception instanceof DuplicateEmployee => ApiErrorResponse::make(
+                Response::HTTP_CONFLICT, 'DUPLICATE_EMPLOYEE', $exception->getMessage(),
+            ),
+            $exception instanceof DepartmentNotFound => ApiErrorResponse::make(
+                Response::HTTP_NOT_FOUND, 'DEPARTMENT_NOT_FOUND', 'Department not found.',
+            ),
+            $exception instanceof DepartmentHasEmployees => ApiErrorResponse::make(
+                Response::HTTP_CONFLICT, 'DEPARTMENT_HAS_EMPLOYEES', 'The department still has employees and cannot be deleted.',
+            ),
+            // Validation normally reports a taken name; this is the race backstop, in the same 422 shape.
+            $exception instanceof DuplicateDepartment => ApiErrorResponse::make(
+                Response::HTTP_UNPROCESSABLE_ENTITY, 'VALIDATION_FAILED', 'The name has already been taken.',
+                errors: ['name' => ['The name has already been taken.']],
+            ),
+            $exception instanceof InvalidPageRequest => ApiErrorResponse::make(
+                Response::HTTP_UNPROCESSABLE_ENTITY, 'VALIDATION_FAILED', 'The page is out of range.',
+                errors: ['page' => ['The page is out of range.']],
+            ),
+            $exception instanceof AuthenticationException, $exception instanceof Unauthenticated => ApiErrorResponse::make(
                 Response::HTTP_UNAUTHORIZED,
                 'UNAUTHENTICATED',
                 'Unauthenticated.',
