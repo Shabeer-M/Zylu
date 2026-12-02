@@ -123,13 +123,12 @@ backend/
 │   │                                           DepartmentRepository, exceptions
 │   ├── Application/                            BusinessDate, AssessLongServiceStatus (+ LongServiceStatus DTO)
 │   ├── Infrastructure/
-│   │   ├── Persistence/                        Models (Eloquent), Mappers, Repositories (Eloquent adapters),
+│   │   ├── Persistence/                        Models (Eloquent, incl. User with Sanctum HasApiTokens), Mappers, Repositories,
 │   │   │                                       Support (LikePattern, ConstraintViolation)
 │   │   ├── Time/SystemClock.php                current instant → Asia/Kolkata date (the only clock read)
 │   │   └── Providers/DomainServiceProvider.php Clock, BusinessDate (scoped), policy, repositories
 │   ├── Http/                                   ApiExceptionRenderer, ForceJsonResponse, ApiErrorResponse,
 │   │                                           ResetBusinessDate (first global middleware; no endpoints yet)
-│   ├── Models/User.php                         Sanctum HasApiTokens (moves to Infrastructure in M4)
 │   └── Providers/AppServiceProvider.php        validates BUSINESS_TIMEZONE at boot
 ├── config/seeding.php                          admin provisioning from SEED_ADMIN_* (no defaults)
 ├── database/
