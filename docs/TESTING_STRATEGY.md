@@ -131,6 +131,8 @@ Use cases are tested with **in-memory fake repositories** and `FixedClock`.
 - `Login`: token mode vs session mode against a fake `Authenticator`.
 
 ### 5.3 Repository / database tests (`tests/Feature/Persistence`, MySQL)
+
+> **Implemented in M3** (`tests/Feature/Persistence`, `tests/Feature/Database`): `EloquentEmployeeRepositoryTest`, `EloquentDepartmentRepositoryTest`, `HighlightedFilterEquivalenceTest`, `PersistenceSchemaTest`, `PersistenceMigrationRoundTripTest`, `PersistenceFactoryTest`, `SeederTest`. Every sort is asserted at SQL level to end with the `id` tie-breaker, because a result-only check passed by luck when the tie-breaker was removed. **Credentials (M3 decision D5):** tests using `RefreshDatabase` and the other database traits are skipped with a reason when `DB_PASSWORD` is not exported. `TestingDatabaseGuard` still runs first and refuses unsafe configurations.
 - `EloquentEmployeeRepository`: paginate with each filter and combinations. Sort whitelist mapping. Stable ordering via the `id` tiebreaker. Mapper round-trip entity ↔ model. Department eager loaded (assert query count, no N+1).
 - **Search (TR5, AC-25):** matches on first name, last name, combined `"Ananya Rao"` and partial `"nya R"`, email and employee code. Case-insensitive (`"RAO"`) and accent-insensitive (`"jose"` ↔ `"José"`). Whitespace normalisation (`"  Ananya   Rao "`). Literal wildcards: `"%"`, `"_"` and `"!"` return only rows that contain those literal characters (fixtures include one employee whose code contains `_`). Reverse order `"Rao Ananya"` does not match (documented).
 - **Highlighted filter, database equivalence (TR2, AC-09a):**

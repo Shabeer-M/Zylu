@@ -352,3 +352,55 @@ GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, DROP, INDEX, REFERENCES ON 
 **Sabotage:** with the middleware registration disabled, 10 of 14 lifecycle and binding tests failed, including every leak case. Restored byte-for-byte.
 **Docs:** ADR-002 §3 implementation note rewritten; README structure updated.
 **Human review:** Pending.
+
+## 2026-12-02 — M3: Backend persistence (`feat/backend-persistence`)
+
+**Prompt (summary):** PR #2 merged (`2c11663`). Inspect first, then (after approval) implement only M3: migrations, Eloquent models, repository interfaces and MySQL adapters, factories, seeders, and persistence tests. Decisions approved by the human:
+- **D1:** an environment-driven admin seeder with no authentication logic.
+- **D2:** optional UTC timestamps on the entities.
+- **D3:** a department read model with an SQL `employees_count`.
+- **D4:** destructive migrate/seed only against `zylu_ems_testing`, never `migrate:fresh` on `zylu_ems`.
+- **D5:** database-trait tests skip without `DB_PASSWORD`, with the guard kept active.
+
+Also required: deterministic pagination, exact M2 semantics, leap-day persistence and constraint-error translation. `User` was not to be moved; no auth, API or Flutter work.
+**Agent:** Claude Code (Claude Opus 5.5)
+
+**Inspection (before approval):**
+- Local `main` was 12 commits behind `origin/main`; fast-forwarded the ref without a checkout.
+- Testing schema assessed through the testing connection. `db:show` also listed `zylu_ems` table names and estimated row counts, because the `zylu` user can see both schemas. No query was run against `zylu_ems`.
+- Conflicts raised as D1–D5, plus two clarifications: a Domain criteria object instead of an Application DTO in the repository contract, and lowercasing emails in the M6 form requests.
+
+**Commits (test-first, each verified):**
+1. **D5:** `Tests\TestCase` skips database-trait tests without `DB_PASSWORD` after `TestingDatabaseGuard`. Proven with subprocess probes: skipped without a password, an unsafe configuration still refused, runs with a password.
+2. **Domain contracts:** `PageRequest` (overflow-safe), `PaginatedResult`, `SearchTerm`, `UtcTimestamp`; the `Department` entity, `DepartmentSummary`, criteria, sort, exceptions and repository; `EmployeeCriteria`, `HighlightFilter`, `EmployeeSort`, exceptions and repository; optional UTC timestamps on `Employee`.
+3. **Migrations:** `departments` and `employees` (DATE `joining_date`, ENUM status, FK RESTRICT/CASCADE, designed indexes, no derived columns), plus schema, constraint and round-trip tests.
+4. **Models and factories:** with `#[UseFactory]`; `joining_date` read as a raw `Y-m-d` string.
+5. **Mappers and repositories:**
+   - `ESCAPE '!'` search, including the CONCAT full name;
+   - the highlighted filter using the policy cutoff;
+   - an `id` tie-breaker on every sort;
+   - constraint errors translated (unique to Duplicate*, MySQL 1452 to `DepartmentNotFound`, 1451 to `DepartmentHasEmployees`);
+   - the ADR-002 §6 database equivalence test.
+6. **Seeders:** Admin (D1), Department, Employee (deterministic, idempotent, 80% active), Boundary (relative to `BusinessDate`, plus a 29 Feb joiner), and `DatabaseSeeder`. `config/seeding.php` and empty `SEED_ADMIN_*` placeholders in `.env.example`.
+
+**Findings and corrections during implementation:**
+- The equivalence test's own row-count threshold was miscalculated (the ±45-day windows give about 1,200 rows, not >1,500) and was corrected. ADR-002 §6 and DATABASE_DESIGN were updated to describe the windowed design instead of the originally planned ~5,800-row range.
+- **Tie-breaker sabotage:** removing `orderBy('id')` did not fail the result-based pagination test, because MySQL returned primary-key order by luck. Added SQL-level assertions; removing the tie-breaker from either repository now fails.
+- **Highlight sabotage:** `<` changed to `<=` failed both highlight tests.
+- Schema test expectation: Laravel reports the enum default as `active`, without SQL quotes.
+- **Admin seeder tests:**
+  - an empty-string check that always failed for a `null` password;
+  - in production, `db:seed` declines non-interactively before any seeder runs (Laravel's confirmation prompt), so the seeder's own production refusal is tested by invoking it directly.
+- **Larastan:** findings fixed at the root — a redundant `array_values`, nullsafe access after a non-null assertion, and two provably tautological assertions replaced with behavioural ones (`EmployeeSort::from('salary')` throws `ValueError`).
+- **Pint:** one quote-style fix.
+
+**Results (final, executed):**
+- PHPUnit with `DB_PASSWORD`: **382 of 382 passed** (1,483 assertions). Same with hostile `DB_DATABASE=zylu_ems DB_CONNECTION=sqlite` exports.
+- PHPUnit without `DB_PASSWORD`: 258 passed and 124 skipped (database tests, D5), 0 errors.
+- Suites: Unit 187, Feature 162, Architecture 33, all passed.
+- Pint passed; Larastan level 6 at 0 errors; `composer validate --strict` valid.
+- `php artisan migrate:fresh --seed --env=testing`: 5 migrations, 8 departments, 68 employees, 0 users (admin skipped while unconfigured).
+
+**Database safety:** every migration and seeding command ran against `zylu_ems_testing` only. No command was run against `zylu_ems`, and no credentials changed.
+**Not done (by scope):** `App\Models\User` unchanged (M4); no auth, API endpoints or Flutter.
+**Human review:** Pending.
