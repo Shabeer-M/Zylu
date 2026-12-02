@@ -6,10 +6,15 @@ use App\Application\Shared\BusinessDate;
 use App\Domain\Shared\Time\Clock;
 use App\Http\Middleware\ResetBusinessDate;
 use Illuminate\Container\Container;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response as IlluminateResponse;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\HttpFoundation\Response;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 use Tests\Support\Clock\SequenceClock;
 
 class ResetBusinessDateTest extends TestCase
@@ -53,5 +58,30 @@ class ResetBusinessDateTest extends TestCase
 
         $this->assertFalse($container->resolved(BusinessDate::class));
         $this->assertSame(0, $clock->reads());
+    }
+
+    /**
+     * @return array<string, array{0: Response}>
+     */
+    public static function responses(): array
+    {
+        return [
+            'API JSON' => [new JsonResponse(['ok' => true], 201)],
+            'HTML' => [new IlluminateResponse('<p>ok</p>', 200, ['Content-Type' => 'text/html'])],
+            'redirect' => [new RedirectResponse('https://example.com/elsewhere')],
+            'streamed' => [new StreamedResponse(fn () => print ('chunk'))],
+        ];
+    }
+
+    #[Test]
+    #[DataProvider('responses')]
+    public function it_returns_every_response_implementation_unchanged(Response $response): void
+    {
+        $container = new Container;
+        $container->scoped(BusinessDate::class);
+
+        $result = (new ResetBusinessDate($container))->handle(Request::create('/api/v1/x'), fn () => $response);
+
+        $this->assertSame($response, $result);
     }
 }

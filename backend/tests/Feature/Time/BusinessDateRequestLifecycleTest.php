@@ -36,6 +36,11 @@ class BusinessDateRequestLifecycleTest extends TestCase
         Route::middleware('api')->prefix('api/v1/__lifecycle')->group(function (): void {
             Route::get('date', fn (BusinessDate $date) => ['date' => $date->today()->toString()]);
             Route::get('no-date', fn () => ['ok' => true]);
+            Route::post('json', fn (BusinessDate $date) => response()->json(
+                ['date' => $date->today()->toString(), 'nested' => ['ok' => true]],
+                201,
+                ['X-Lifecycle-Probe' => 'kept'],
+            ));
             Route::get('throws', function (BusinessDate $date) {
                 $date->today();
 
@@ -70,6 +75,22 @@ class BusinessDateRequestLifecycleTest extends TestCase
         $global = $this->app->make(HttpKernel::class)->getGlobalMiddleware();
 
         $this->assertSame(ResetBusinessDate::class, $global[0] ?? null, 'It must run before any other middleware can read the date.');
+    }
+
+    #[Test]
+    public function an_api_json_response_passes_through_the_reset_unchanged(): void
+    {
+        $this->postJson('/api/v1/__lifecycle/json', [], ['Accept' => 'text/html'])
+            ->assertCreated()
+            ->assertHeader('Content-Type', 'application/json')
+            ->assertHeader('X-Lifecycle-Probe', 'kept')
+            ->assertExactJson(['date' => '2026-11-28', 'nested' => ['ok' => true]]);
+
+        $this->postJson('/api/v1/__lifecycle/json')
+            ->assertCreated()
+            ->assertJsonPath('date', '2026-11-29');
+
+        $this->assertSame(2, $this->clock->reads());
     }
 
     #[Test]
