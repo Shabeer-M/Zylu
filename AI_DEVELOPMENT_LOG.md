@@ -629,3 +629,28 @@ Also required: deterministic pagination, exact M2 semantics, leap-day persistenc
 
 **Not verified:** Android and iOS (no run on any device or emulator); the Flutter `integration_test` (needs chromedriver or an emulator); hover/keyboard focus/Escape and a create-edit-delete cycle in a real browser; reduced motion beyond widget tests.
 **Human review:** Pending. Nothing pushed, no PR.
+
+## 2026-12-03 — Swagger, admin dashboard and deployment assessment
+
+**Prompt (summary):** From the merged `main` (`b08798c`), add complete OpenAPI/Swagger documentation, an admin dashboard (overview, employees, departments, profile) in the existing Flutter app, backend support only where needed, a free-hosting assessment with deployment templates, tests and documentation. No push, PR, merge, deployment, account creation or production database change.
+**Agent:** Claude Code (Claude Sonnet 5.5)
+**Branch:** `feat/swagger-admin-dashboard-deployment`.
+
+**Decisions** (details in docs/ARCHITECTURE_DECISIONS.md):
+- Hand-written `openapi.yaml` served by Laravel with Swagger UI from the `swagger-api/swagger-ui` package (no CDN); contract tests tie it to the routes and to real responses.
+- One new endpoint, `GET /api/v1/dashboard/summary`, plus `count()` on the employee and department repositories. No migration.
+- No administrator-management API or screens (single-role model kept).
+- Department management reuses the existing CRUD endpoints.
+- Same-origin deployment: optional `WEB_APP_PATH` and `TRUSTED_PROXIES`.
+
+**Findings worth recording:**
+- The contract test failed the build when the dashboard route was added without documentation, as intended.
+- The first dashboard implementation issued ~17 queries because each count fetched a throw-away row; adding `count()` cut it to five counts plus one short page.
+- A catch-all route for the web app first used `Route::fallback`, which turned a POST to an unknown API path into 405; an existing test caught it, and the route now excludes `/api` and `/sanctum` by pattern.
+- PHPStan once crashed at its default 128 MB memory limit even on an unmodified checkout; `composer analyse` runs it with 1 GB.
+- Aiven's free MySQL tier was retired (no new services after 6 Nov 2026), which removed the obvious free MySQL option; TiDB Cloud Starter is MySQL-compatible but **untested** with these migrations.
+
+**Verification:** see the final report of this session. Browser checks (headless Chrome, testing schema only): Swagger UI renders 15 operations; sign-in lands on `/dashboard`; departments create, duplicate-name error, search, edit, delete, in-use dialog, details dialog and Escape; profile; API-docs page opens the documentation in a new tab; refresh keeps the route; no horizontal overflow at 320 and 390 px.
+
+**Not done / not verified:** Android and iOS; any deployment, hosting account or domain; the Dockerfile and `render.yaml` (Docker not installed); TiDB compatibility; the Flutter `integration_test`.
+**Human review:** Pending. Nothing pushed, no PR.
