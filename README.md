@@ -158,7 +158,13 @@ composer validate --strict
 
 - **The test database is forced and guarded.** `phpunit.xml` forces `DB_CONNECTION=mysql` and `DB_DATABASE=zylu_ems_testing`, so exported variables can't redirect the suite. `Tests\TestCase` also refuses to run unless the effective database is exactly `zylu_ems_testing` and configuration isn't cached (`php artisan config:clear` if it is).
 - **Without `DB_PASSWORD`**, every database test (the M3 persistence suites use `RefreshDatabase`) is **skipped** with that reason, after the safety guard has run. Everything else runs.
-- Tests use `.env.testing`, which points at MySQL `zylu_ems_testing` and never SQLite. The committed `.env.testing` deliberately contains **no password**, so **database tests require `DB_PASSWORD` to be exported in the shell**. To run the database tests, use for example `export DB_PASSWORD="$(sed -n 's/^DB_PASSWORD=//p' .env)"` before `vendor/bin/phpunit`. A variable already in the environment takes precedence over `.env.testing`.
+- Tests use `.env.testing`, which points at MySQL `zylu_ems_testing` and never SQLite. The committed `.env.testing` deliberately contains **no password**, so **database tests require `DB_PASSWORD` to be exported in the shell**. To run the database tests, export the password from your ignored `backend/.env` before `vendor/bin/phpunit`:
+
+  ```bash
+  export DB_PASSWORD="$(php -r 'require "vendor/autoload.php"; echo Dotenv\Dotenv::parse(file_get_contents(".env"))["DB_PASSWORD"] ?? "";')"
+  ```
+
+  This parses `.env` with phpdotenv, the parser Laravel uses, so quoted values, spaces, `#` and `$` come out exactly as Laravel reads them. The value is never printed. Avoid ad-hoc `sed`/`grep` extraction, which keeps the surrounding quotes and any inline comment. A variable already in the environment takes precedence over `.env.testing`.
 - Architecture guards are **mandatory**: a missing Domain, Application, Infrastructure or Http layer fails the suite. Nothing is skipped for a missing directory.
 - In agent environments, `laravel/pao` prints PHPUnit results as compact JSON. In a normal terminal, output is the standard PHPUnit format.
 

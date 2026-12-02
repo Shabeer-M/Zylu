@@ -166,10 +166,12 @@ Unrelated rows are untouched.
 
 ```bash
 cd backend
-export DB_PASSWORD="$(sed -n 's/^DB_PASSWORD=//p' .env)"
+export DB_PASSWORD="$(php -r 'require "vendor/autoload.php"; echo Dotenv\Dotenv::parse(file_get_contents(".env"))["DB_PASSWORD"] ?? "";')"
 env -u DB_URL DB_CONNECTION=mysql DB_DATABASE=zylu_ems_testing \
     php artisan migrate:fresh --seed --env=testing --force
 ```
+
+`.env.testing` is committed and holds no password, and `--env=testing` loads only that file, so the password is exported from your ignored `backend/.env`. The command parses it with phpdotenv, the same parser Laravel uses. Surrounding quotes and inline comments are removed, and spaces, quotes, `#` and `$` inside the value are kept. The value is captured into the variable and never printed. A variable already in the environment takes precedence over `.env.testing`. (A password ending in a newline is not supported: shell command substitution strips trailing newlines.)
 
 Two further layers enforce this whatever command is typed:
 - **Artisan guard.** `App\Infrastructure\Database\DestructiveCommandGuard` prohibits `migrate:fresh`, `migrate:refresh`, `migrate:reset`, `migrate:rollback` and `db:wipe` unless the **effective** target is MySQL `zylu_ems_testing`.
