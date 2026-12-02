@@ -505,3 +505,57 @@ Also required: deterministic pagination, exact M2 semantics, leap-day persistenc
 - **Secrets:** the password is in no diff, reachable history or tracked file.
 
 **Human review:** Pending. CodeRabbit threads are left for the human.
+
+## 2026-12-02 — M4: Backend authentication (`feat/backend-auth`)
+
+**Prompt (summary):** Implement M4 per the approved plan: decisions A, B, C (failed-login limit), C1 (a success clears the counter), D and E. Sanctum stays in Infrastructure. No registration, no RBAC, no Flutter, no schema change and no destructive commands. Work on the local branch only, with no push or PR.
+**Agent:** Claude Code (Claude Opus 5.5)
+**Baseline:** read-only `zylu_ems` snapshot before any change.
+
+**Commits:**
+- **`7d224f5`, move `User` (decision A):** to `Infrastructure/Persistence/Models` with `#[UseFactory]`; no morph map.
+- **`58e6d09`, Application layer:**
+  - the `Authenticator` and `LoginAttemptLimiter` ports, DTOs and exceptions;
+  - the `Login`, `Logout` and `GetCurrentUser` use cases;
+  - `Login` reserves the attempt before checking credentials and clears it on success.
+- **`f30985c`, Infrastructure:**
+  - `SanctumAuthenticator`, with a dummy hash for unknown emails, per-device token replacement, `expires_at` = now + TTL, session or token revocation, and failures logged with an email hash and IP only;
+  - `CacheLoginAttemptLimiter`;
+  - TTL validation at boot (decision E);
+  - an architecture test confining Sanctum.
+- **`824b3c3`, HTTP layer:**
+  - the controller, request, resources and routes, `statefulApi()` and the `api` limiter;
+  - 401 `INVALID_CREDENTIALS` and 429 with `Retry-After` mappings;
+  - the decision B middleware;
+  - token-mode and limiter feature tests.
+- **`3e4e374`, session mode:** `config/cors.php` and the session/CSRF/CORS tests (decision D). The redundant explicit `regenerate()` was removed.
+- **`e9aa929`, token lifecycle:** the prune schedule and lifecycle tests.
+- **`921d656`, docs:** API spec, requirements, security, architecture, testing strategy, platform config, README and `.env.example`.
+
+**Issues found and fixed during M4** (all in the test harness; production code was unaffected):
+- Laravel's `json()` test helper sends no cookies unless `withCredentials()` is set.
+- The session `Store` and the `session.store`/`auth.driver` singletons survive between test requests, so the first session tests passed through leaked in-memory state.
+  - **Fix:** the browser helper resets them per request, like a new PHP process, and sends cookies with credentials.
+  - **Re-proved by sabotage:** removing `invalidate()` fails the logout test, and removing the decision B middleware fails three tests.
+- Laravel disables CSRF validation under unit tests. `EnforcedCsrfToken`, installed through Sanctum's `validate_csrf_token` hook, makes the 419 test real.
+- **Limiter sabotage** was also caught: verifying before reserving, and not clearing on success, each fail two tests.
+
+**Deviations:**
+- **TTL:** an unset `AUTH_TOKEN_TTL_MINUTES` uses the specified default of 10080, while an empty or invalid value stops boot. Values must be 1–525600, with 365 days as the upper bound.
+- **Binding:** `Authenticator` is bound per resolution rather than scoped, because it reads the current request. ARCHITECTURE is updated.
+- **Session regeneration:** Laravel 13's `SessionGuard::login()` already regenerates the session (new ID, old session destroyed, CSRF rotated), so no explicit call is made. Tests assert all three.
+- **CORS:** with one allowed origin, the CORS library answers foreign preflights with that origin, which browsers reject. The test asserts that the foreign origin and `*` are never echoed.
+
+**Results:**
+- PHPUnit with `DB_PASSWORD`: **550 / 550 passed** (2,138 assertions). By suite: Unit 204, Feature 312, Architecture 34. The focused M4 subset: 158 / 158.
+- The same 550 / 550 passed under each set of hostile exports:
+  - `DB_DATABASE=zylu_ems DB_CONNECTION=sqlite`;
+  - `DB_URL=…/zylu_ems` with `DB_DATABASE=zylu_ems`;
+  - a `DB_URL` carrying `write[database]=zylu_ems`.
+- Without `DB_PASSWORD`: 365 passed, 185 skipped (database tests, D5), 0 failures or errors.
+- Pint passed; Larastan level 6 at 0 errors; `composer validate --strict` valid; 50 links, 0 problems.
+- **Development database:** the `zylu_ems` snapshot is **identical** to the baseline.
+- **Secrets:** the database password is in no diff, history or tracked file, and no `.env` is tracked.
+
+**Not run:** a live `php artisan serve` smoke test against `zylu_ems`. Logins would write session, cache and token rows, and `zylu_ems` has to stay unchanged. The HTTP flows are covered by the feature tests against `zylu_ems_testing`.
+**Human review:** Pending. Not pushed; no PR.
