@@ -22,6 +22,11 @@ class ProtectedRoutesTest extends TestCase
             'create department' => ['POST', '/api/v1/departments'],
             'update department' => ['PUT', '/api/v1/departments/1'],
             'delete department' => ['DELETE', '/api/v1/departments/1'],
+            'list employees' => ['GET', '/api/v1/employees'],
+            'show employee' => ['GET', '/api/v1/employees/1'],
+            'create employee' => ['POST', '/api/v1/employees'],
+            'update employee' => ['PUT', '/api/v1/employees/1'],
+            'delete employee' => ['DELETE', '/api/v1/employees/1'],
         ];
     }
 

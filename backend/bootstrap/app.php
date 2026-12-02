@@ -6,6 +6,8 @@ use App\Application\Auth\Exceptions\Unauthenticated;
 use App\Domain\Department\Exceptions\DepartmentHasEmployees;
 use App\Domain\Department\Exceptions\DepartmentNotFound;
 use App\Domain\Department\Exceptions\DuplicateDepartment;
+use App\Domain\Employee\Exceptions\DuplicateEmployee;
+use App\Domain\Employee\Exceptions\EmployeeNotFound;
 use App\Domain\Shared\Pagination\InvalidPageRequest;
 use App\Http\Exceptions\ApiExceptionRenderer;
 use App\Http\Middleware\ForceJsonResponse;
@@ -39,6 +41,7 @@ return Application::configure(basePath: dirname(__DIR__))
         $exceptions->dontReport([
             InvalidCredentials::class, TooManyLoginAttempts::class, Unauthenticated::class,
             DepartmentNotFound::class, DepartmentHasEmployees::class, DuplicateDepartment::class, InvalidPageRequest::class,
+            EmployeeNotFound::class, DuplicateEmployee::class,
         ]);
 
         $exceptions->shouldRenderJsonWhen(

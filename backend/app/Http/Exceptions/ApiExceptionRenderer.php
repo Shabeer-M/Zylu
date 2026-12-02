@@ -8,6 +8,8 @@ use App\Application\Auth\Exceptions\Unauthenticated;
 use App\Domain\Department\Exceptions\DepartmentHasEmployees;
 use App\Domain\Department\Exceptions\DepartmentNotFound;
 use App\Domain\Department\Exceptions\DuplicateDepartment;
+use App\Domain\Employee\Exceptions\DuplicateEmployee;
+use App\Domain\Employee\Exceptions\EmployeeNotFound;
 use App\Domain\Shared\Pagination\InvalidPageRequest;
 use App\Http\Responses\ApiErrorResponse;
 use Illuminate\Auth\AuthenticationException;
@@ -77,6 +79,13 @@ final class ApiExceptionRenderer
                 Response::HTTP_TOO_MANY_REQUESTS,
                 ...self::HTTP_STATUS_ERRORS[Response::HTTP_TOO_MANY_REQUESTS],
                 headers: ['Retry-After' => $exception->retryAfterSeconds],
+            ),
+            $exception instanceof EmployeeNotFound => ApiErrorResponse::make(
+                Response::HTTP_NOT_FOUND, 'EMPLOYEE_NOT_FOUND', 'Employee not found.',
+            ),
+            // Validation reports taken codes/emails as 422; this is the race backstop (§3).
+            $exception instanceof DuplicateEmployee => ApiErrorResponse::make(
+                Response::HTTP_CONFLICT, 'DUPLICATE_EMPLOYEE', $exception->getMessage(),
             ),
             $exception instanceof DepartmentNotFound => ApiErrorResponse::make(
                 Response::HTTP_NOT_FOUND, 'DEPARTMENT_NOT_FOUND', 'Department not found.',
