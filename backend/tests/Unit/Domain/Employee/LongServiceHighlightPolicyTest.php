@@ -108,6 +108,45 @@ class LongServiceHighlightPolicyTest extends TestCase
         $this->assertSame(0, $this->policy->completedYears($joining, $today));
     }
 
+    /**
+     * CodeRabbit review on PR #2: the fifth anniversary must only be computed once five years are
+     * complete, so joining dates whose anniversary would fall beyond year 9999 never throw.
+     *
+     * @return array<string, array{0: string, 1: string, 2: EmploymentStatus, 3: bool, 4: int}>
+     */
+    public static function nearTheMaximumSupportedYear(): array
+    {
+        $active = EmploymentStatus::Active;
+
+        return [
+            'future joining date, anniversary would be 10001' => ['9996-01-01', '2026-12-01', $active, false, 0],
+            'future joining date on the last supported day' => ['9999-12-31', '2026-12-01', $active, false, 0],
+            'not five years yet, anniversary would be 10000' => ['9995-06-15', '9999-06-14', $active, false, 3],
+            'leap joiner not five years yet, anniversary would be 10001' => ['9996-02-29', '9999-12-31', $active, false, 3],
+            'exactly five years at the top of the range' => ['9994-06-15', '9999-06-15', $active, false, 5],
+            'five years and one day at the top of the range' => ['9994-06-15', '9999-06-16', $active, true, 5],
+            'leap joiner on clamped anniversary near the top' => ['9992-02-29', '9997-02-28', $active, false, 5],
+            'leap joiner day after clamped anniversary near the top' => ['9992-02-29', '9997-03-01', $active, true, 5],
+            'inactive future joiner' => ['9996-01-01', '2026-12-01', EmploymentStatus::Inactive, false, 0],
+        ];
+    }
+
+    #[Test]
+    #[DataProvider('nearTheMaximumSupportedYear')]
+    public function it_never_computes_an_unrepresentable_anniversary(
+        string $joining,
+        string $today,
+        EmploymentStatus $status,
+        bool $highlighted,
+        int $completedYears,
+    ): void {
+        $joiningDate = CalendarDate::fromString($joining);
+        $todayDate = CalendarDate::fromString($today);
+
+        $this->assertSame($highlighted, $this->policy->isHighlighted($status, $joiningDate, $todayDate));
+        $this->assertSame($completedYears, $this->policy->completedYears($joiningDate, $todayDate));
+    }
+
     #[Test]
     public function completed_years_never_count_365_day_blocks(): void
     {

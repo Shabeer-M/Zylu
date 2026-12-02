@@ -20,8 +20,19 @@ final class LongServiceHighlightPolicy
 
     public function isHighlighted(EmploymentStatus $status, CalendarDate $joiningDate, CalendarDate $today): bool
     {
-        return $status === EmploymentStatus::Active
-            && $today->isAfter($this->fifthAnniversary($joiningDate));
+        if ($status !== EmploymentStatus::Active) {
+            return false;
+        }
+
+        // Fewer than five completed years can never qualify. Checking this first also means the fifth
+        // anniversary is only computed when it is on or before $today, so it is always representable
+        // (e.g. a 9996 joining date never asks for year 10001).
+        if ($this->completedYears($joiningDate, $today) < self::THRESHOLD_YEARS) {
+            return false;
+        }
+
+        // Strictly after: exactly five years does not qualify, five years and one day does.
+        return $today->isAfter($this->fifthAnniversary($joiningDate));
     }
 
     public function fifthAnniversary(CalendarDate $joiningDate): CalendarDate
