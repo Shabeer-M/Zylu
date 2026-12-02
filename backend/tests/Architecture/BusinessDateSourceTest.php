@@ -45,23 +45,27 @@ class BusinessDateSourceTest extends LayerTestCase
     public function only_business_date_depends_on_the_clock(string $directory): void
     {
         $layer = $this->requireLayer($directory);
-        $allowed = self::basePath().'/app/Application/Shared/BusinessDate.php';
-        $violations = [];
-
-        foreach (SourceScanner::phpFilesIn($layer) as $file) {
-            if ($file === $allowed) {
-                continue;
-            }
-
-            if (isset(SourceScanner::classReferences($file)[Clock::class])) {
-                $violations[] = ltrim(str_replace(self::basePath(), '', $file), '/').' depends on '.Clock::class;
-            }
-        }
+        $violations = self::clockDependencies($layer, self::basePath());
 
         $this->assertNoViolations(
             $violations,
             'Only '.BusinessDate::class." may depend on the Clock in {$directory}; inject BusinessDate instead so one operation sees one date.",
         );
+    }
+
+    /**
+     * CodeRabbit review on PR #2: a class in App\Domain\Shared\Time can use Clock without an import.
+     * Imported aliases of the real Clock are flagged too; unrelated classes named Clock are not.
+     */
+    #[Test]
+    public function the_clock_rule_catches_same_namespace_and_aliased_dependencies_only(): void
+    {
+        $fixtures = __DIR__.'/Fixtures/ClockRule';
+
+        $this->assertSame([
+            'ImportedAliasClockConsumer.php depends on '.Clock::class,
+            'SameNamespaceClockConsumer.php depends on '.Clock::class,
+        ], self::clockDependencies($fixtures, $fixtures));
     }
 
     #[Test]
@@ -71,5 +75,28 @@ class BusinessDateSourceTest extends LayerTestCase
         $references = SourceScanner::classReferences(self::basePath().'/app/Application/Shared/BusinessDate.php');
 
         $this->assertArrayHasKey(Clock::class, $references);
+    }
+
+    /**
+     * Files under $directory (except the approved BusinessDate) that depend on the Clock abstraction.
+     *
+     * @return list<string>
+     */
+    private static function clockDependencies(string $directory, string $basePath): array
+    {
+        $allowed = self::basePath().'/app/Application/Shared/BusinessDate.php';
+        $violations = [];
+
+        foreach (SourceScanner::phpFilesIn($directory) as $file) {
+            if ($file === $allowed) {
+                continue;
+            }
+
+            if (isset(SourceScanner::classReferences($file)[Clock::class])) {
+                $violations[] = ltrim(str_replace($basePath, '', $file), '/').' depends on '.Clock::class;
+            }
+        }
+
+        return $violations;
     }
 }
