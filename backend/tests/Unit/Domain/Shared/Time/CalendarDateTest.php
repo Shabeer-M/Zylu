@@ -188,6 +188,62 @@ class CalendarDateTest extends TestCase
         CalendarDate::fromString('9998-01-01')->addYearsClamped(5);
     }
 
+    /**
+     * @return array<string, array{0: string, 1: int}>
+     */
+    public static function outOfRangeYearOffsets(): array
+    {
+        return [
+            'PHP_INT_MAX (would overflow integer addition)' => ['2026-12-01', PHP_INT_MAX],
+            'PHP_INT_MIN' => ['2026-12-01', PHP_INT_MIN],
+            'PHP_INT_MAX from the last supported year' => ['9999-12-31', PHP_INT_MAX],
+            'PHP_INT_MIN from the first supported year' => ['0001-01-01', PHP_INT_MIN],
+            'one past 9999' => ['2026-12-01', 7974],
+            'one before 0001' => ['2026-12-01', -2026],
+            'leap day one past 9999' => ['9996-02-29', 4],
+        ];
+    }
+
+    #[Test]
+    #[DataProvider('outOfRangeYearOffsets')]
+    public function add_years_clamped_rejects_out_of_range_offsets_with_a_domain_exception(string $start, int $years): void
+    {
+        $this->expectException(InvalidCalendarDate::class);
+
+        CalendarDate::fromString($start)->addYearsClamped($years);
+    }
+
+    /**
+     * @return array<string, array{0: string, 1: int, 2: string}>
+     */
+    public static function supportedRangeEdges(): array
+    {
+        return [
+            'positive offset up to 9999' => ['2026-12-01', 7973, '9999-12-01'],
+            'negative offset down to 0001' => ['2026-12-01', -2025, '0001-12-01'],
+            'negative offset, ordinary date' => ['2026-06-15', -5, '2021-06-15'],
+            'negative offset, leap day into non-leap year clamps' => ['2024-02-29', -5, '2019-02-28'],
+            'negative offset, leap day into leap year' => ['2024-02-29', -4, '2020-02-29'],
+            'leap day clamped into 9999' => ['9996-02-29', 3, '9999-02-28'],
+            'leap day clamped into 0001' => ['0004-02-29', -3, '0001-02-28'],
+        ];
+    }
+
+    #[Test]
+    #[DataProvider('supportedRangeEdges')]
+    public function add_years_clamped_keeps_working_up_to_the_supported_range_edges(string $start, int $years, string $expected): void
+    {
+        $this->assertSame($expected, CalendarDate::fromString($start)->addYearsClamped($years)->toString());
+    }
+
+    #[Test]
+    public function sub_years_rolling_rejects_php_int_max_with_a_domain_exception(): void
+    {
+        $this->expectException(InvalidCalendarDate::class);
+
+        CalendarDate::fromString('2026-12-01')->subYearsRolling(PHP_INT_MAX);
+    }
+
     #[Test]
     public function it_compares_dates_on_the_calendar(): void
     {

@@ -79,6 +79,17 @@ final class CalendarDate implements Stringable
      */
     public function addYearsClamped(int $years): self
     {
+        // Validate the offset before adding: `$this->year + $years` would overflow to a float for
+        // offsets near PHP_INT_MAX (a TypeError under strict types). Both bounds are small, so
+        // computing them cannot overflow.
+        if ($years > self::MAX_YEAR - $this->year || $years < self::MIN_YEAR - $this->year) {
+            throw new InvalidCalendarDate(sprintf(
+                'Adding %d years to %s falls outside the supported years 0001-9999.',
+                $years,
+                $this->toString(),
+            ));
+        }
+
         $targetYear = $this->year + $years;
 
         if ($this->isLeapDay() && ! self::isLeapYear($targetYear)) {
