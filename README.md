@@ -1,9 +1,8 @@
 # Zylu Employee Management System
 
-> **Status:** M1–M3 are merged into `main`.
-> - **M4–M11 and the UI redesign** (authentication, the departments and employees APIs, the Flutter app, release hardening, and the redesigned interface) are on a single linear chain of local branches ending at `feat/ui-redesign`, awaiting human review. They are not yet merged into `main` (see §12).
-> - **Verified:** backend tests, Flutter tests, a live API smoke test, and the web app in headless Chrome (login, directory, details, edit, deep links, refresh, back and forward; see §8).
-> - **Not verified:** Android emulator/device runs and iOS (no Xcode); see §12.
+> **Status:** M1–M11 and the UI redesign are merged into `main` (PR #4). The work on the `feat/swagger-admin-dashboard-deployment` branch adds Swagger/OpenAPI documentation, the admin dashboard with department management, deployment templates and docs; it is awaiting review and is not merged.
+> - **Verified:** backend tests, Flutter tests, a live API run, and the web app in headless Chrome (dashboard, departments, profile, API docs, deep links).
+> - **Not verified:** Android emulator/device runs and iOS (no Xcode); no deployment has been made anywhere (see [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)).
 
 A Flutter (Android, iOS, Web) + Laravel 13 + MySQL employee directory. **Active employees with more than five calendar years of service are highlighted in green**, with an accessible "More than 5 years" badge. The backend owns the rule. See [ADR-002](docs/adr/ADR-002-employee-highlighting-rule.md).
 
@@ -20,11 +19,17 @@ A Flutter (Android, iOS, Web) + Laravel 13 + MySQL employee directory. **Active 
 10. Configuration reference
 11. AI-native development process
 12. Known limitations
+13. API documentation (Swagger / OpenAPI)
+14. Admin dashboard
+15. Production deployment
+16. Screenshots
 
 ## 1. Features
 - Sanctum login and logout (bearer tokens on mobile, HttpOnly session cookie on web)
 - Employee list with search, status, department and long-service filters, and pagination
 - Green highlight + badge for active employees with more than 5 calendar years (strict, leap-day aware)
+- Admin dashboard: headline figures, recently joined employees and department management (create, edit, delete with conflict handling)
+- Swagger UI and an OpenAPI 3 document for the whole API (`/api/documentation`, `/api/openapi.json`)
 - Employee details, create, edit, hard delete with confirmation
 - Redesigned, white-first interface built on a central design system (tokens, shared components, animated list, illustrated empty, loading and error states), with adaptive navigation: top bar on phones, rail on tablets, sidebar on desktop
 - Summary cards (total, active, inactive, long-service) taken from API totals
@@ -242,10 +247,11 @@ flutter build web --release --dart-define-from-file=config/prod.json
 Backend (from `backend/`):
 
 ```bash
+composer test                           # clears cached config, then runs all suites
 vendor/bin/phpunit                    # all suites: Unit, Feature, Architecture
 vendor/bin/phpunit --testsuite=Architecture --display-skipped
 vendor/bin/pint --test                # code style (laravel preset)
-vendor/bin/phpstan analyse            # Larastan, level 6
+vendor/bin/phpstan analyse            # Larastan, level 6 (if it runs out of memory: composer analyse)
 composer validate --strict
 ```
 
@@ -286,8 +292,13 @@ Backend `.env` keys (`BUSINESS_TIMEZONE`, Sanctum, CORS, session) and Flutter `-
 Built with Claude Code as the primary coding agent under specification-driven development and human approval gates. Full record: [AI_DEVELOPMENT_LOG.md](AI_DEVELOPMENT_LOG.md). Process: [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## 12. Known limitations
+13. API documentation (Swagger / OpenAPI)
+14. Admin dashboard
+15. Production deployment
+16. Screenshots
 - Single Administrator role by design. No registration, as accounts are seeded or operator-provisioned.
-- Departments are managed through the API. The Flutter app uses them read-only.
+- Departments are managed from the dashboard (and the API). There are no administrator-management screens or endpoints by design: one administrator role, provisioned by an operator ([docs/ARCHITECTURE_DECISIONS.md](docs/ARCHITECTURE_DECISIONS.md) AD-3).
+- **Hosting:** nothing is deployed. The free-hosting assessment finds no always-on, persistent-MySQL, zero-cost option without caveats ([docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)); the Docker/Render files are untested templates.
 - **iOS:** a supported target platform, but **not verified** in this assessment. Xcode was not available, so iOS verification is pending an environment with Xcode installed.
 - **Search:** contains-search uses `LIKE` (fine for about 10k rows; FULLTEXT is the upgrade path).
 - **Tokens:** they last 7 days with no refresh token, so mobile users sign in again after expiry.
@@ -296,3 +307,58 @@ Built with Claude Code as the primary coding agent under specification-driven de
 - **Android and iOS:** no emulator or device run has been performed; Android was blocked by disk space during development and iOS by the lack of Xcode. Only host-run tests cover shared code.
 - **Branches:** `main` holds M1–M3. M4 onward and the redesign are on local branches (`feat/backend-auth` … `feat/ui-redesign`) that stack linearly, so merging `feat/ui-redesign` (or each branch in order) brings in all of it.
 - **Re-seeding:** it overwrites the demo data (§6). Never run `migrate:fresh` on the development database; the guard refuses it.
+
+## 13. API documentation (Swagger / OpenAPI)
+
+Start the API (§6) and open **<http://localhost:8000/api/documentation>** (Swagger UI) or **<http://localhost:8000/api/openapi.json>** (raw OpenAPI 3 document). The source is [`backend/resources/openapi/openapi.yaml`](backend/resources/openapi/openapi.yaml); the page needs no internet access.
+
+* All 15 operations are documented with parameters, schemas, examples, authentication (mobile bearer token and web session + CSRF) and error codes.
+* Tests keep it honest: every registered route must be documented, security must match the middleware, there must be no secrets, and real responses must validate against the schemas.
+* Set `API_DOCS_ENABLED=false` to return 404 for both routes.
+
+Details: [docs/API_DOCUMENTATION.md](docs/API_DOCUMENTATION.md).
+
+## 14. Admin dashboard
+
+The dashboard is part of the Flutter app. Sign in (web: <http://localhost:8080>, see §7) and you land on **/dashboard**.
+
+| Area | Route |
+|---|---|
+| Dashboard (figures, recently joined) | `/dashboard` |
+| Employees | `/employees` |
+| Departments (create, edit, delete) | `/departments` |
+| API documentation | `/api-docs` |
+| Profile / sign out | `/profile` |
+
+**Admin provisioning.** There is no registration. Set `SEED_ADMIN_EMAIL` and a strong `SEED_ADMIN_PASSWORD` in your local `backend/.env` and run `php artisan db:seed --class=AdminUserSeeder` (§6). On a hosted database run only that seeder, then remove the variables.
+
+The dashboard figures come from one backend request, `GET /api/v1/dashboard/summary`; the app never computes eligibility. Details: [docs/ADMIN_DASHBOARD.md](docs/ADMIN_DASHBOARD.md).
+
+## 15. Production deployment
+
+[docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) contains the free-hosting comparison, the recommended architecture (one origin: Laravel serves the Flutter web build), the environment checklist ([`backend/.env.production.example`](backend/.env.production.example)), database setup, build and deploy steps, health checks, backups and rollback.
+
+Key environment variables for production (placeholders only; set them in the host's secret manager):
+
+| Variable | Purpose |
+|---|---|
+| `APP_ENV=production`, `APP_DEBUG=false`, `APP_KEY`, `APP_URL` | Application identity and safety |
+| `DB_*`, `MYSQL_ATTR_SSL_CA` | Database connection (TLS) |
+| `SESSION_SECURE_COOKIE=true`, `SESSION_SAME_SITE=lax`, `SANCTUM_STATEFUL_DOMAINS` | Web authentication cookies |
+| `CORS_ALLOWED_ORIGINS` | Only for a separately hosted web app |
+| `TRUSTED_PROXIES` | Real client IP and HTTPS behind a host's proxy (real environment variable) |
+| `WEB_APP_PATH` | Serve the Flutter web build from the API origin |
+| `API_DOCS_ENABLED` | Publish or hide Swagger UI |
+
+**Build modes (Flutter).** Release builds require an `https` `API_BASE_URL` (copy `frontend/config/prod.example.json` to an untracked `prod.json`); the app shows a configuration error screen otherwise.
+
+## 16. Screenshots
+
+Captured in headless Chrome against the local API with demo data (not on Android or iOS).
+
+| | |
+|---|---|
+| ![Dashboard](docs/screenshots/dashboard-desktop.png) | ![Departments](docs/screenshots/departments-desktop.png) |
+| ![Dashboard on a phone](docs/screenshots/dashboard-phone.png) | ![Departments on a phone](docs/screenshots/departments-phone.png) |
+| ![Department form](docs/screenshots/department-form.png) | ![Profile](docs/screenshots/profile.png) |
+| ![Swagger UI](docs/screenshots/swagger-ui.png) | ![Dashboard on a tablet](docs/screenshots/dashboard-tablet.png) |

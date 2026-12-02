@@ -17,8 +17,6 @@ info:
     - A stateful web request that also carries a bearer token is refused with `401`.
 
     There is no registration endpoint. Administrators are provisioned by operators only.
-  license:
-    name: Proprietary
 servers:
   - url: /api/v1
     description: Same origin as this documentation (use for "Try it out").
