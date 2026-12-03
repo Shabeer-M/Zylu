@@ -66,4 +66,51 @@ class TrustedProxiesTest extends TestCase
         $this->withServerVariables(['REMOTE_ADDR' => '10.0.0.5'])->withHeaders($this->forwarded())->getJson('/api/_probe')->assertJson(['ip' => '203.0.113.9']);
         $this->withServerVariables(['REMOTE_ADDR' => '198.51.100.1'])->withHeaders($this->forwarded())->getJson('/api/_probe')->assertJson(['ip' => '198.51.100.1']);
     }
+
+    #[Test]
+    public function private_trusts_only_private_network_peers(): void
+    {
+        putenv('TRUSTED_PROXIES=private');
+        $_ENV['TRUSTED_PROXIES'] = 'private';
+        $this->refreshApplication();
+        $this->probe();
+
+        $this->withServerVariables(['REMOTE_ADDR' => '10.0.0.5'])->withHeaders($this->forwarded())->getJson('/api/_probe')
+            ->assertJson(['ip' => '203.0.113.9', 'secure' => true]);
+        $this->withServerVariables(['REMOTE_ADDR' => '192.168.1.4'])->withHeaders($this->forwarded())->getJson('/api/_probe')
+            ->assertJson(['ip' => '203.0.113.9']);
+        // A peer on the public internet is not a proxy: its forwarded headers are ignored.
+        $this->withServerVariables(['REMOTE_ADDR' => '198.51.100.50'])->withHeaders($this->forwarded())->getJson('/api/_probe')
+            ->assertJson(['ip' => '198.51.100.50']);
+    }
+
+    #[Test]
+    public function a_client_supplied_forwarded_for_value_cannot_replace_the_address_the_proxy_appended(): void
+    {
+        putenv('TRUSTED_PROXIES=private');
+        $_ENV['TRUSTED_PROXIES'] = 'private';
+        $this->refreshApplication();
+        $this->probe();
+
+        // The client sent "198.51.100.77"; the proxy appended the address it actually saw.
+        $this->withServerVariables(['REMOTE_ADDR' => '10.0.0.5'])->withHeaders(['X-Forwarded-For' => '198.51.100.77, 203.0.113.9'])->getJson('/api/_probe')
+            ->assertJson(['ip' => '203.0.113.9']);
+    }
+
+    #[Test]
+    public function the_explicit_remote_addr_keyword_and_a_cidr_list_are_supported(): void
+    {
+        putenv('TRUSTED_PROXIES=REMOTE_ADDR');
+        $_ENV['TRUSTED_PROXIES'] = 'REMOTE_ADDR';
+        $this->refreshApplication();
+        $this->probe();
+        $this->withServerVariables(['REMOTE_ADDR' => '198.51.100.50'])->withHeaders($this->forwarded())->getJson('/api/_probe')->assertJson(['ip' => '203.0.113.9']);
+
+        putenv('TRUSTED_PROXIES=10.1.0.0/16');
+        $_ENV['TRUSTED_PROXIES'] = '10.1.0.0/16';
+        $this->refreshApplication();
+        $this->probe();
+        $this->withServerVariables(['REMOTE_ADDR' => '10.1.2.3'])->withHeaders($this->forwarded())->getJson('/api/_probe')->assertJson(['ip' => '203.0.113.9']);
+        $this->withServerVariables(['REMOTE_ADDR' => '10.2.2.3'])->withHeaders($this->forwarded())->getJson('/api/_probe')->assertJson(['ip' => '10.2.2.3']);
+    }
 }
