@@ -316,6 +316,11 @@ Start the API (§6) and open **<http://localhost:8000/api/documentation>** (Swag
 * Tests keep it honest: every registered route must be documented, security must match the middleware, there must be no secrets, and real responses must validate against the schemas.
 * Set `API_DOCS_ENABLED=false` to return 404 for both routes.
 
+**"Try it out" and authentication.** Swagger UI cannot try both authentication methods in every deployment:
+* **Bearer token** works when Swagger is served from an origin that is *not* in `SANCTUM_STATEFUL_DOMAINS` (typical local development: API and Swagger on `localhost:8000`, web app on `localhost:8080`). Log in with a `device_name`, paste the token into *Authorize*.
+* **In the recommended single-origin deployment** the web app and Swagger share one stateful host, so every Swagger request is stateful and a bearer token is **rejected with 401** (a deliberate security decision, `RejectBearerTokensOnStatefulRequests`; it is not relaxed). Test bearer authentication there with an external client such as curl or Postman, which sends no `Origin`/`Referer`, or against a non-stateful local/staging copy.
+* **Web session + CSRF** is exercised by the Flutter web app; the flow and the `curl` equivalent are in [docs/API_DOCUMENTATION.md](docs/API_DOCUMENTATION.md#trying-requests-try-it-out-what-works-where).
+
 Details: [docs/API_DOCUMENTATION.md](docs/API_DOCUMENTATION.md).
 
 ## 14. Admin dashboard

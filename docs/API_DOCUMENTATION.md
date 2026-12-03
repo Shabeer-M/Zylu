@@ -33,11 +33,62 @@ Each operation lists its purpose, authentication, parameters (path, query, heade
 
 ### Authentication in the document
 
-* `bearerAuth` (HTTP bearer): Sanctum personal access token from `POST /auth/login` in token mode (mobile). Valid until `token.expires_at` (default 7 days); `POST /auth/logout` revokes only the current token.
-* `sessionCookie` + `xsrfToken`: web session mode. Call `GET /sanctum/csrf-cookie`, then log in with the `X-XSRF-TOKEN` header; later state-changing requests need that header or return `419`. The login response never contains a token.
+* `bearerAuth` (HTTP bearer): Sanctum personal access token from `POST /auth/login` in token mode. Valid until `token.expires_at` (default 7 days); `POST /auth/logout` revokes only the current token.
+* `sessionCookie` + `xsrfToken`: web session mode. The session cookie is HttpOnly and is named `zylu-ems-session` with the default configuration (`<slug of APP_NAME>-session`; `SESSION_COOKIE` overrides it). The XSRF value comes from the readable `XSRF-TOKEN` cookie.
 * `POST /auth/login` is the only public API operation (`security: []`). There is no registration endpoint.
 
-Swagger UI's *Authorize* button accepts a bearer token. "Try it out" sends requests to the same origin as the documentation (`servers: /api/v1`). Browser sessions are easiest to exercise from the Flutter web app.
+## Trying requests ("Try it out"): what works where
+
+**Swagger UI's *Try it out* does not support both authentication methods in every deployment.** Which one works depends on whether the page is served from a *stateful origin*, that is, an origin listed in `SANCTUM_STATEFUL_DOMAINS`. Sanctum decides this from the request's `Origin` header or, when there is none (a browser's same-origin GET), its `Referer`.
+
+| Where Swagger UI is served | Bearer token (mobile style) | Web session + CSRF |
+|---|---|---|
+| **A non-stateful origin**, for example local development: API and Swagger on `localhost:8000`, the stateful web app on `localhost:8080` | **Works.** Log in with `device_name`, paste the token into *Authorize* | Not applicable: the requests are not stateful |
+| **A stateful origin**, which is the recommended single-origin deployment (the web app and Swagger on the same host, `SANCTUM_STATEFUL_DOMAINS=<that host>`) | **Does not work.** Every request is stateful, so a bearer token is refused with `401 UNAUTHENTICATED`, and a token cannot even be obtained here (token-mode login from a stateful origin is session mode and needs the XSRF header: `419` without it) | Possible by hand (below); **not verified in a browser**, only with `curl` |
+| An external client (curl, Postman, Insomnia, a script): no `Origin`/`Referer` | **Works** | Works only if you send an `Origin`/`Referer` of a stateful origin and manage cookies yourself |
+
+### Why a stateful origin rejects bearer tokens
+
+This is a security decision (M4, decision B), implemented by `RejectBearerTokensOnStatefulRequests`, and it is **not relaxed for the documentation page**. A browser app has a session; if a bearer token were accepted next to it, Sanctum would silently prefer one credential over the other. The request is refused instead. It is not an access control (a client can simply omit `Origin`/`Referer` and use token mode, see SECURITY_DESIGN §2.4); it keeps the official web client from mixing the two flows.
+
+Observed against a local server with `SANCTUM_STATEFUL_DOMAINS=localhost:8000` (`GET /api/v1/auth/me` with a valid token):
+
+| Request headers | Result |
+|---|---|
+| none besides `Authorization` (curl) | `200` |
+| `Origin: http://localhost:8001` (not stateful) | `200` |
+| `Origin: http://localhost:8000` (stateful) | `401 {"code":"UNAUTHENTICATED"}` |
+| `Referer: http://localhost:8000/api/documentation` only (a same-origin Swagger GET) | `401 {"code":"UNAUTHENTICATED"}` |
+
+### Testing bearer authentication safely
+
+Use a client that sends no `Origin`/`Referer`. Nothing here weakens any protection:
+
+```bash
+# 1. token-mode login: needs device_name; the response contains the token
+curl -s -X POST https://<host>/api/v1/auth/login \
+  -H 'Accept: application/json' -H 'Content-Type: application/json' \
+  -d '{"email":"<administrator-email>","password":"<password>","device_name":"my-laptop"}'
+
+# 2. call the API with it (put the token in an environment variable rather than the command line)
+curl -s https://<host>/api/v1/auth/me -H 'Accept: application/json' -H "Authorization: Bearer $TOKEN"
+
+# 3. revoke it
+curl -s -X POST https://<host>/api/v1/auth/logout -H "Authorization: Bearer $TOKEN" -H 'Accept: application/json'
+```
+
+Or use a non-stateful copy of the documentation: run the API locally (or a staging instance) where `SANCTUM_STATEFUL_DOMAINS` does not include the Swagger host, and use *Authorize* with the token. Never paste a production token into a shared screen or a ticket; tokens are credentials.
+
+### How web session authentication and CSRF work
+
+1. `GET /sanctum/csrf-cookie` (`204`) sets two cookies: the readable `XSRF-TOKEN` and the HttpOnly session cookie `zylu-ems-session`.
+2. Every state-changing request, **including login**, must send the URL-decoded `XSRF-TOKEN` value in the `X-XSRF-TOKEN` header. Without it the answer is `419 CSRF_TOKEN_MISMATCH`.
+3. `POST /auth/login` from a stateful origin is session mode: no `device_name`, **no token in the response**; the session cookie authenticates later requests, and the session ID is regenerated.
+4. `POST /auth/logout` destroys the session and rotates the CSRF token: read the new `XSRF-TOKEN` cookie before the next login.
+
+Verified with `curl` and a cookie jar against a stateful origin: `csrf-cookie` 204, login without the header 419, login with it 200, `me` with the cookie 200, logout without the header 419, logout with it 204.
+
+In Swagger UI on a stateful origin this can be done by hand: call `GET /sanctum/csrf-cookie`, copy the `XSRF-TOKEN` cookie's value from the browser's developer tools (URL-decode it) into *Authorize → xsrfToken*, then call `POST /auth/login` without `device_name`. The browser attaches the session cookie by itself. **This was not exercised in a browser**; the official web client is the supported way to use the session flow.
 
 ### Error responses
 

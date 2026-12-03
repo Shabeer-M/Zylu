@@ -86,10 +86,26 @@ Render's free Postgres (expires in 30 days, wrong database), Aiven (free MySQL r
 | Secure cookies | `SESSION_SECURE_COOKIE=true`, `SESSION_SAME_SITE=lax`, `SESSION_DOMAIN=` (empty = host-only) | HttpOnly is always on. |
 | Sanctum | `SANCTUM_STATEFUL_DOMAINS=<your-app-host>` (host only, with `:port` if non-standard) | Requests from this origin use the session; others use tokens. |
 | CORS | `CORS_ALLOWED_ORIGINS=` **empty** for the single-origin setup | Only set it if the web app is hosted on another origin. |
-| Reverse proxy | `TRUSTED_PROXIES=*` (or the proxy addresses) as a **real environment variable** | Without it the login throttle sees the proxy's IP for everyone, and HTTPS is not detected. |
+| Reverse proxy | `TRUSTED_PROXIES=private` as a **real environment variable** (see 4.1) | Without it the login throttle sees the proxy's IP for everyone, and HTTPS is not detected. `*` is not recommended. |
 | Debug | `APP_DEBUG=false`, `APP_ENV=production` | |
 | Secrets | Set them in the host's secret manager. Never commit them. | Render: secret environment variables or Secret Files (`/etc/secrets/`), see [Render docs](https://render.com/docs/configure-environment-variables). Keep secret-file names in `.dockerignore`. |
-| Public documentation | Leave `API_DOCS_ENABLED=true` (the spec has no secrets) or set it `false` to return 404. | |
+| Public documentation | Leave `API_DOCS_ENABLED=true` (the spec has no secrets) or set it `false` to return 404. | With the single-origin setup Swagger UI is on a stateful origin, so its bearer-token *Try it out* is refused by design; see [API_DOCUMENTATION.md](API_DOCUMENTATION.md#trying-requests-try-it-out-what-works-where). |
+
+### 4.1 Trusted proxies and the login throttle
+
+The failed-login limit is **per email + client IP** (5 failures a minute). Behind a managed host's proxy the application only sees the proxy as its TCP peer; the real client is in `X-Forwarded-For`. `TRUSTED_PROXIES` says which peers may set that header:
+
+| Value | Meaning | Use |
+|---|---|---|
+| *(empty)* | Nobody: forwarded headers are ignored | Local development |
+| `private` | Only private-network peers (loopback, `10/8`, `172.16/12`, `192.168/16`, ...) | **Recommended behind a host's proxy** |
+| `REMOTE_ADDR` | The one connected peer | Only if nothing else can reach the container |
+| `10.1.0.0/16,...` | Explicit addresses or CIDR ranges from the host's documentation | When the host publishes its proxy ranges |
+| `*` | Every peer | Avoid |
+
+Why not `*`: anyone who can reach the container directly could send their own `X-Forwarded-For` and pick any IP, sidestepping the throttle. With `private`, a request from a public address is not a proxy and its forwarded headers are ignored; behind a trusted proxy the application reads the right-most address the proxy appended, so a client cannot dodge the limit by prepending fake addresses. Tests prove this (`TrustedProxiesTest`, `LoginThrottleBehindProxyTest`): one client's failures do not lock out another, a forged leftmost `X-Forwarded-For` does not evade the limit, and a direct public peer cannot choose its IP.
+
+**What was not verified: Render's actual network path.** I could not find Render's own documentation of the proxy address your container sees, and the sources I found disagree on which forwarded header to trust (one Render article says the leftmost `X-Forwarded-For` entry is spoofable behind Cloudflare and recommends `CF-Connecting-IP`). `private` assumes Render's proxy connects from a private address. **After the first deployment, check it:** make one failed login and read the log line `Login failed.`; its `ip` must be your own public address. If it shows an internal address or an edge address shared by many users, the throttle still limits each email (it does not weaken), but it is less granular; widen `TRUSTED_PROXIES` to the host's documented range instead of switching to `*`.
 
 ## 5. Backend production environment checklist
 
@@ -103,7 +119,7 @@ The complete annotated template is [`backend/.env.production.example`](../backen
 - [ ] `MYSQL_ATTR_SSL_CA=/etc/ssl/certs/ca-certificates.crt` (managed databases require TLS)
 - [ ] `SESSION_DRIVER=database`, `SESSION_SECURE_COOKIE=true`, `SESSION_SAME_SITE=lax`, `SESSION_DOMAIN` empty
 - [ ] `SANCTUM_STATEFUL_DOMAINS=<your-app-host>`, `CORS_ALLOWED_ORIGINS` empty (single origin)
-- [ ] `TRUSTED_PROXIES=*` (real environment variable)
+- [ ] `TRUSTED_PROXIES=private` (real environment variable; see section 4.1)
 - [ ] `CACHE_STORE=database`, `QUEUE_CONNECTION=sync`
 - [ ] `WEB_APP_PATH=/var/www/html/web-app` (serves the Flutter build)
 - [ ] `LOG_CHANNEL=stderr`, `LOG_LEVEL=warning`
@@ -111,20 +127,17 @@ The complete annotated template is [`backend/.env.production.example`](../backen
 
 ## 6. Frontend production configuration
 
-1. Copy `frontend/config/prod.example.json` to `frontend/config/prod.json`. It is git-ignored; do not commit it.
-2. Set the two values:
+The web app learns the API's address at **build time**. For the single-origin architecture that is `https://<your-app-host>/api/v1`.
 
-   ```json
-   { "APP_ENV": "prod", "API_BASE_URL": "https://<your-app-host>/api/v1" }
-   ```
-3. Build the web app. With the single-origin architecture the build is produced **inside the Docker image** (`deploy/Dockerfile`); to build it yourself:
+* This value is **not a secret**: it is compiled into a public web app. It is passed to the Docker build as the build argument `API_BASE_URL`, which the Dockerfile validates (it must be an `https://` URL without spaces or quotes) and turns into the app's `config/prod.json` inside the build. The app validates it again when it starts, and a release build refuses a non-`https` URL with a configuration screen.
+* **No secret is used at build time and no secret enters an image layer.** Runtime secrets (`APP_KEY`, `DB_*`) are plain environment variables of the running container.
+* To build the web app yourself without Docker, copy `frontend/config/prod.example.json` to `frontend/config/prod.json` (git-ignored) and run:
 
-   ```bash
-   cd frontend
-   flutter build web --release --dart-define-from-file=config/prod.json
-   ```
-4. Mobile builds use the same file (`flutter build apk/ipa --release --dart-define-from-file=config/prod.json`). **Android and iOS builds were not performed or verified in this assessment.**
-5. If the URL is missing or not `https`, the release app shows a configuration error screen instead of starting. That is intended.
+  ```bash
+  cd frontend
+  flutter build web --release --dart-define-from-file=config/prod.json
+  ```
+* Mobile builds use the same file (`flutter build apk/ipa --release --dart-define-from-file=config/prod.json`). **Android and iOS builds were not performed or verified.**
 
 ## 7. Database setup (requires your approval)
 
@@ -155,17 +168,51 @@ The complete annotated template is [`backend/.env.production.example`](../backen
 
 ## 8. Build and deploy
 
-The Docker image (`deploy/Dockerfile`, **an untested template**: Docker was not available when it was written) has three stages: Flutter web build, Composer install (no dev dependencies), and a PHP 8.4 + Apache runtime. The entrypoint caches config and routes and **never** runs migrations or seeders.
+**Status: the image has never been built (Docker was unavailable).** Section 12 lists exactly what was and was not checked.
+
+### Runtime versions
+
+| Component | Pinned to | Where | Notes |
+|---|---|---|---|
+| PHP | `PHP_VERSION=8.6` (image `php:8.6-apache`) | `deploy/Dockerfile` | `composer.json` requires `^8.4.1`; the test suite was run on PHP 8.6.0. The existence of an official `php:8.6-apache` tag could not be confirmed when this was written (searches showed 8.6 pre-release tags); if your registry lacks it, build with `--build-arg PHP_VERSION=8.4`, which `composer.lock` allows but **the suite was not run on**. |
+| Flutter | `FLUTTER_VERSION=3.47.9` | `deploy/Dockerfile` | The SDK is checked out from the `3.47.9` git tag and the build fails if `flutter --version` reports anything else. Third-party Flutter images were not used: no `3.47.9` tag could be confirmed and one source reports the popular image stopped updating in May 2026. |
+| Composer | `COMPOSER_VERSION=2.11` | `deploy/Dockerfile` | The version the project was developed with (2.11.3). |
+| Base OS for the Flutter build | `debian:bookworm-slim` | `deploy/Dockerfile` | |
+
+`deploy/Dockerfile` has two stages: the Flutter web build, and a PHP + Apache runtime that installs Composer dependencies (`--no-dev`, platform requirements checked against the real runtime), recreates the Laravel directories and serves everything from `public/` (the Flutter build is served by Laravel from `web-app/`). The entrypoint caches configuration and routes and **never** runs migrations or seeders.
+
+### Local build and smoke test (when Docker is available)
 
 ```bash
-# from the repository root
 docker build -f deploy/Dockerfile \
-  --secret id=prodconfig,src=frontend/config/prod.json \
+  --build-arg API_BASE_URL=https://<your-app-host>/api/v1 \
   -t zylu-ems .
-docker run --rm -p 8080:80 --env-file <your-local-prod-test.env> zylu-ems
+docker run --rm -p 8080:80 --env-file <your-local-test.env> zylu-ems
+# then: /up, /api/documentation, /, /employees/5, and /.env (must be 404)
 ```
 
-Render: `deploy/render.yaml` is a Blueprint template (secrets are `sync: false`, so you enter them in the dashboard). Because the Dockerfile needs `prod.json` at build time, give Render the file as a **Secret File** and adapt the Dockerfile's `--mount=type=secret` source to `/etc/secrets/prod.json`, as described in [Render's secrets-with-Docker page](https://docs.render.com/docker-secrets). Create the service **manually in the Render dashboard**; this assessment did not create any account or resource.
+### Render
+
+`deploy/render.yaml` is a Blueprint **template**. How its pieces fit together:
+
+1. **Build-time input.** Render passes a service's environment variables to `docker build` as build arguments, but only for names the Dockerfile declares with `ARG` ([Render: Docker secrets](https://docs.render.com/docker-secrets)). The Dockerfile declares exactly one build input without a default, `API_BASE_URL`, and the blueprint supplies it as an environment variable. There is no BuildKit secret any more; the earlier `prodconfig` mismatch is gone.
+2. **The first-deployment ordering problem.** The service's host name is only certain once Render has created it, but `API_BASE_URL`, `APP_URL` and `SANCTUM_STATEFUL_DOMAINS` all contain it. Procedure: create the service in the dashboard with the name you want (the default host is `https://<service-name>.onrender.com`; confirm the real one), set those three values, then deploy. If Render appended characters to your name, fix the values and redeploy (the API URL is compiled in, so changing it needs a rebuild).
+3. **Secrets.** `APP_KEY` and `DB_*` are `sync: false`: enter them in the dashboard. They are not build arguments (the Dockerfile does not declare them), so they never reach an image layer.
+4. **Limitation.** Because the API URL is baked in at build time, a custom domain added later also needs a rebuild with the new `API_BASE_URL`. Render's free tier sleeps when idle and has a monthly hour cap (section 2).
+
+Create the service **manually in the Render dashboard**; this assessment created no account or resource, and `autoDeploy` is `false` so production only changes when you decide.
+
+### Browser caching of the Flutter app
+
+Laravel serves the build with a policy designed so a new release never leaves users on stale application code:
+
+| Files | `Cache-Control` | Why |
+|---|---|---|
+| `index.html` (and every deep-link response), `flutter_bootstrap.js`, `flutter_service_worker.js`, `version.json`, `manifest.json` | `no-cache` | They decide which code runs; the browser keeps a copy but revalidates on every use (ETag / Last-Modified, `304` when unchanged) |
+| Files whose name carries a content hash (`name.<8+ hex>.ext`) | `public, max-age=31536000, immutable` | The name changes when the content changes |
+| Everything else (`main.dart.js`, `canvaskit/`, `assets/`: Flutter does not hash these names) | `no-cache` | Revalidated, so a redeploy is picked up; cheap when nothing changed |
+
+The current Flutter build contains no content-hashed filenames, so in practice everything is revalidated; the immutable rule is there for files that are hashed. The Flutter service worker adds its own cache keyed to the build, which is why `flutter_service_worker.js` itself must never be cached blindly.
 
 ## 9. Health checks
 
@@ -208,9 +255,14 @@ Store dumps somewhere private and encrypted: they contain personal data and the 
 | Item | Status |
 |---|---|
 | Provider facts in section 2 | Gathered from provider pages and documentation via web search on 2026-12-03; several sources were marketing pages, community posts or contradicted other pages. **Re-verify before use.** |
-| Single-origin serving of the Flutter build by Laravel | **Implemented and tested** (`WebAppTest`: shell for deep links, assets, traversal, API paths untouched) and the Flutter app was exercised in Chrome against the API on a different local port. It was **not** run behind a real HTTPS host. |
-| `TRUSTED_PROXIES` | Implemented and unit-tested. |
-| Dockerfile, entrypoint, `render.yaml` | **Untested templates.** Docker is not installed on the development machine. |
+| **Docker image build and container run** | **NOT DONE. Docker is not installed on the development machine** (`docker`, `podman` and `colima` are absent). Nothing was installed or bypassed. The Dockerfile, entrypoint and blueprint have never been built or run. **Outstanding: build the image, run a container and check `/up`, `/api/documentation`, a Flutter deep link, `/.env` (404) and the storage directories.** |
+| Apache configuration (`deploy/apache/`) | **Exercised against a real Apache 2.4.67** (macOS `httpd`), with Laravel's real `public/.htaccess`: `httpd -t` passes; `/`, `/api/v1/...`, `/dashboard`, `/api/documentation` all reach `index.php` through the rewrite rules; `/.env` and `/.htaccess` return 403; directory listing is off. A control run with `AllowOverride None` (the original defect) returns 404 for every non-root route. **Not verified:** PHP execution (the test Apache had no PHP module, so `index.php` was returned as text, which is enough to prove the rewrite reached it) and the Debian/Docker packaging of Apache. |
+| Dockerfile static properties | **Tested** (`DeploymentConfigurationTest`): every Laravel directory is created in the image and the entrypoint, no world-writable paths, Apache files installed and `rewrite` enabled, Flutter/PHP/Composer pinned and consistent with the project, no secret as a build argument, the `API_BASE_URL` validation (the Dockerfile's own `grep` pattern, run in a shell: https accepted; http, empty, quotes, spaces, shell metacharacters and query strings refused), every build argument supplied by `render.yaml`, no real secrets in the templates. These checks do **not** prove the image builds. |
+| Single-origin serving of the Flutter build by Laravel | **Implemented and tested** (`WebAppTest`, `WebRoutingTest`) and exercised in Chrome with the web app served from the API's origin on `localhost` (sign-in, deep-link reload, zero cross-origin API requests). **Not** run behind a real HTTPS host. |
+| Dotfile, traversal and symlink protection of the web app | **Tested** (`.env`, `.git`, `.htaccess`, hidden files, encoded dots, `..`, symlinks leaving the build directory). |
+| Cache headers | **Tested** (no-cache entry points, immutable hashed files, 304 on ETag). Real browser behaviour after a redeploy was not observed. |
+| `TRUSTED_PROXIES` and the login throttle behind a proxy | **Tested** for `private`, `REMOTE_ADDR`, CIDR and `*`, forged `X-Forwarded-For`, and direct public peers. **Not verified: what address Render's proxy actually presents** (section 4.1). |
+| Swagger "Try it out" authentication | Behaviour **verified with `curl`** against a stateful origin (bearer rejected 401 on `Origin`/`Referer` of a stateful host, accepted otherwise; session flow with CSRF). Not exercised through Swagger UI in a browser. |
 | TiDB compatibility with the migrations and tests | **Not tested.** No TiDB account exists. |
 | Any deployment, account, domain or credential | **None created.** |
 | Android / iOS | Not built, not run. |

@@ -12,7 +12,7 @@ These records extend the ADRs in [adr/](adr/). Each states the context, the deci
 
 * **Context.** The overview needs totals, counts by status, a long-service count, a department total and recent joiners. Existing endpoints could supply them through about eight requests, each reading its own business date.
 * **Decision.** Add `GET /api/v1/dashboard/summary`, built from existing use cases (`ListEmployees`) plus a new `count()` on the employee and department repositories. No migration, no stored derived values.
-* **Consequences.** One request, one business date, a fixed number of queries (a test proves it does not grow with data). The long-service count uses the policy cutoff, identical to `highlighted=true`, so ADR-002 holds. The older `EmployeeSummaryBloc` (four requests) still feeds the directory header and was left unchanged.
+* **Consequences.** One request, one business date, a fixed number of queries (a test proves it does not grow with data). The long-service count uses the policy cutoff, identical to `highlighted=true`, so ADR-002 holds. The older `EmployeeSummaryBloc` (four one-row requests) was **kept on purpose**: it is not unused. The employee directory's header cards (`EmployeeSummaryBar`, keys `stat-*`) are driven by it and its refresh is tied to the directory's own refresh and pull-to-refresh; its tests and the page tests depend on it. The two overlap only in what they count: the dashboard endpoint also returns the department total and the recent joiners, which the directory does not need, so pointing the directory at it would fetch more than it shows and mean rewriting the directory's page tests, a refactor outside this change. If the directory header is ever moved to the dashboard endpoint, `EmployeeSummaryBloc`, `GetEmployeeSummary` and `EmployeeRepository.getSummary` can be deleted together. An architecture test fails if the BLoC ever stops being referenced by the directory, so it cannot linger as dead code.
 
 ## AD-3: No administrator-management API
 
@@ -40,3 +40,14 @@ These records extend the ADRs in [adr/](adr/). Each states the context, the deci
 
 * **Decision.** Document Render (web service) + TiDB Cloud Starter as the closest zero-cost setup and Oracle Always Free as the always-on alternative, with their limits; deploy nothing. See [DEPLOYMENT.md](DEPLOYMENT.md).
 * **Consequences.** Cold starts, quotas and an unverified TiDB compatibility are accepted for a demo; production use needs paid hosting or the Oracle route.
+
+## AD-8: Deployment hardening (pre-PR review)
+
+* **Container filesystem.** Laravel's writable directories are created by the Dockerfile *and* the entrypoint, because `.dockerignore` removes `storage/framework` and `storage/logs` from the build context. They are owned by `www-data` with group access only; nothing is world-writable.
+* **Apache.** Its configuration lives in `deploy/apache/` and sets `DocumentRoot` to `public/` with `AllowOverride All` (without it Laravel's `.htaccess` is ignored and only `/` works), denies dotfiles, disables listings and listens on `$PORT`. It was exercised against a real Apache 2.4 with a negative control.
+* **Web app serving.** Dotfiles, traversal and symlinks leaving the build directory are 404. Entry points are `no-cache`, content-hashed files are `immutable`, other files are revalidated.
+* **Proxy trust.** `TRUSTED_PROXIES=private` replaces `*` in the templates: only private-network peers may set forwarded headers, so a direct request cannot forge its IP to evade the login throttle. Render's real proxy address is unverified and must be checked after deployment (DEPLOYMENT.md 4.1).
+* **Build inputs.** The only Docker build input is the public `API_BASE_URL` (validated as https); there is no build-time secret, and Render supplies it as a build argument. Flutter 3.47.9 is checked out from its git tag and verified.
+* **Unknown POSTs.** The SPA catch-all (GET only) made `POST /unknown` a 405; it is a 404 again for non-API paths, while real GET routes (`/up`, `/api/...`) keep their 405.
+* **Swagger.** `RejectBearerTokensOnStatefulRequests` is unchanged. Documentation now states that bearer *Try it out* works only from a non-stateful origin and gives safe alternatives.
+

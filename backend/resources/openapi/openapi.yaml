@@ -11,10 +11,14 @@ info:
     - `years_of_service` and `is_highlighted` are **derived by the backend** and never stored. Clients must not recompute them.
     - Errors use one envelope: `{ "message", "code", "errors"? }`. Branch on `code`, not `message`.
 
-    **Authentication** (two flows, chosen by the request origin; see the `Authentication` tag)
-    - *Mobile (token mode)*: `POST /auth/login` with `device_name` returns a Sanctum bearer token valid for the configured TTL (default 7 days). Send `Authorization: Bearer <token>`. `POST /auth/logout` revokes only that token.
-    - *Web (session mode)*: call `GET /sanctum/csrf-cookie`, then log in with the `X-XSRF-TOKEN` header from a stateful origin. The response contains no token; an HttpOnly session cookie authenticates later calls. State-changing requests need the XSRF header (otherwise `419`).
-    - A stateful web request that also carries a bearer token is refused with `401`.
+    **Authentication** (two flows, chosen by the request's origin)
+    - *Mobile / API clients (token mode)*: `POST /auth/login` with `device_name` returns a Sanctum bearer token valid for the configured TTL (default 7 days). Send `Authorization: Bearer <token>`. `POST /auth/logout` revokes only that token.
+    - *Web (session mode)*: call `GET /sanctum/csrf-cookie`, then log in with the `X-XSRF-TOKEN` header from a stateful origin. The response contains no token; an HttpOnly session cookie (`zylu-ems-session` with the default configuration) authenticates later calls. State-changing requests need the XSRF header (otherwise `419`).
+    - A request from a **stateful origin** (one listed in `SANCTUM_STATEFUL_DOMAINS`, matched on its `Origin` or `Referer`) that also carries a bearer token is refused with `401`. This is a deliberate security decision and is not relaxed for Swagger UI.
+
+    **Trying requests in this page ("Try it out") depends on where it is served from.**
+    - If this page is served from an origin that is **not** in `SANCTUM_STATEFUL_DOMAINS` (typical local development: API on `localhost:8000`, web app on `localhost:8080`), requests are token-mode and the **bearer** scheme works: log in once with `device_name` to obtain a token and paste it into *Authorize*.
+    - If this page is served from a **stateful origin** (the recommended single-origin deployment serves the web app and this page from the same host), the browser adds that origin to every request, so **bearer tokens are rejected with 401** and a token cannot be obtained here. Use an external client (curl, Postman, Insomnia: they send no `Origin`/`Referer`) for bearer calls, or exercise the web session flow. See `docs/API_DOCUMENTATION.md`, "Trying requests".
 
     There is no registration endpoint. Administrators are provisioned by operators only.
 servers:
@@ -37,6 +41,8 @@ paths:
       summary: Log in (token mode or session mode)
       description: |
         The mode is selected by the request, not by a field. A **stateful** request (its `Origin`/`Referer` matches `SANCTUM_STATEFUL_DOMAINS`) creates a session and returns **no token**; `device_name` is ignored. A request that is **not stateful** is token mode: `device_name` is required and a bearer token is returned. Logging in again from the same device replaces that device's token.
+
+        **A request from a stateful origin is always session mode**: it needs the `X-XSRF-TOKEN` header (otherwise `419`), `device_name` is ignored and no token is returned. A bearer token therefore cannot be obtained from a stateful origin (for example this Swagger page when it is served from the web app's own host); use an external client or a non-stateful origin.
 
         **Failed-login limit:** after 5 failed attempts per normalised email + IP within 60 seconds the next attempt returns `429` with `Retry-After`, without checking the password. Successful logins never count and clear the counter; validation failures never count.
       security: []
@@ -577,17 +583,21 @@ components:
     bearerAuth:
       type: http
       scheme: bearer
-      description: Sanctum personal access token from `POST /auth/login` in token mode (mobile). Expires at `token.expires_at`.
+      description: |
+        Sanctum personal access token from `POST /auth/login` in token mode. Expires at `token.expires_at`.
+        **Not usable from a stateful origin**: a request whose `Origin` or `Referer` is listed in `SANCTUM_STATEFUL_DOMAINS` and that carries this header is refused with `401`. In Swagger UI that means it works only when this page is served from a non-stateful origin; otherwise use an external client that sends no `Origin`/`Referer`.
     sessionCookie:
       type: apiKey
       in: cookie
-      name: session
-      description: HttpOnly Laravel session cookie set by a stateful (web) login. The actual cookie name is `<app>-session`; browsers send it automatically.
+      name: zylu-ems-session
+      description: |
+        HttpOnly Laravel session cookie set by a stateful (web) login. With the default configuration (`APP_NAME="Zylu EMS"`) its name is `zylu-ems-session`; it is `<slug of APP_NAME>-session` unless `SESSION_COOKIE` overrides it. The browser stores and sends it automatically: Swagger UI cannot set or read it, and it is not a value you paste anywhere.
     xsrfToken:
       type: apiKey
       in: header
       name: X-XSRF-TOKEN
-      description: Value of the `XSRF-TOKEN` cookie. Required on state-changing web requests.
+      description: |
+        URL-decoded value of the readable `XSRF-TOKEN` cookie (set by `GET /sanctum/csrf-cookie`). Required on every state-changing web request, including `POST /auth/login`; without it the response is `419`. The cookie value is rotated on login and logout, so copy it again after each.
   parameters:
     EmployeeId:
       name: employee

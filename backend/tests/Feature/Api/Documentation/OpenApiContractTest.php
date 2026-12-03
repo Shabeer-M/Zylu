@@ -5,6 +5,7 @@ namespace Tests\Feature\Api\Documentation;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Route as LaravelRoute;
 use Illuminate\Support\Facades\Route;
+use Illuminate\Support\Str;
 use PHPUnit\Framework\Attributes\Test;
 use Tests\Support\OpenApi\OpenApiDocument;
 use Tests\TestCase;
@@ -175,6 +176,40 @@ class OpenApiContractTest extends TestCase
         preg_match_all('/password:\s*(\S+)/', $raw, $matches);
         foreach ($matches[1] as $value) {
             $this->assertContains(trim($value, "'\" ,}"), ['your-password-here', '{', 'string'], "Unexpected password example {$value}");
+        }
+    }
+
+    #[Test]
+    public function the_session_cookie_scheme_uses_the_real_cookie_name(): void
+    {
+        $scheme = $this->spec->document['components']['securitySchemes']['sessionCookie'];
+
+        // The name Laravel derives from APP_NAME (config/session.php) with the project's default configuration.
+        preg_match('/^APP_NAME="?([^"\n]+)"?$/m', (string) file_get_contents(base_path('.env.example')), $match);
+        $expected = Str::slug($match[1]).'-session';
+
+        $this->assertSame('zylu-ems-session', $expected, 'the default configuration names the cookie zylu-ems-session');
+        $this->assertSame($expected, $scheme['name']);
+        $this->assertStringContainsString($expected, $scheme['description']);
+        $this->assertStringNotContainsString('name: session', (string) file_get_contents(base_path('resources/openapi/openapi.yaml')));
+    }
+
+    #[Test]
+    public function the_documentation_does_not_promise_bearer_try_it_out_everywhere(): void
+    {
+        $raw = (string) file_get_contents(base_path('resources/openapi/openapi.yaml'));
+
+        foreach (['SANCTUM_STATEFUL_DOMAINS', 'stateful origin', 'external client'] as $needle) {
+            $this->assertStringContainsString($needle, $raw, "the spec must explain the stateful-origin limitation ({$needle})");
+        }
+        $this->assertStringContainsString('401', $this->spec->document['components']['securitySchemes']['bearerAuth']['description']);
+        $this->assertStringContainsString('stateful', $this->spec->document['paths']['/auth/login']['post']['description']);
+
+        $guide = (string) file_get_contents(dirname(base_path()).'/docs/API_DOCUMENTATION.md');
+        $readme = (string) file_get_contents(dirname(base_path()).'/README.md');
+        foreach ([$guide, $readme] as $document) {
+            $this->assertStringContainsString('stateful', $document);
+            $this->assertDoesNotMatchRegularExpression('/works? (with|for) both (authentication )?(methods|schemes) in every/i', $document);
         }
     }
 }

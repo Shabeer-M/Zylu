@@ -36,6 +36,13 @@ void main() {
     expect(violations, isEmpty);
   });
 
+  test('EmployeeSummaryBloc is still used by the directory (otherwise delete it with GetEmployeeSummary: ARCHITECTURE_DECISIONS AD-2)', () {
+    expect(File('lib/features/employees/presentation/widgets/employee_summary_bar.dart').readAsStringSync(), contains('EmployeeSummaryBloc'));
+    expect(File('lib/features/employees/presentation/pages/employee_list_page.dart').readAsStringSync(), contains('EmployeeSummaryBloc'));
+    expect(File('lib/core/routing/app_routes.dart').readAsStringSync(), contains('EmployeeSummaryBloc'));
+    expect(File('../docs/ARCHITECTURE_DECISIONS.md').readAsStringSync(), contains('kept on purpose'));
+  });
+
   test('the dashboard shows the API long-service count; it never counts highlighted employees itself', () {
     final violations = _violations(
       _dartFiles('lib/features/dashboard'),
