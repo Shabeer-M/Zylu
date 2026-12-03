@@ -48,9 +48,13 @@ RUN set -eu; \
     printf '{"APP_ENV":"prod","API_BASE_URL":"%s"}\n' "${API_BASE_URL}" > config/prod.json; \
     flutter build web --release --dart-define-from-file=config/prod.json --output /app/web-out
 
-# ---- 2. Runtime: PHP + Apache ------------------------------------------------------------------
+# ---- 2. Composer binary ------------------------------------------------------------------------
+# A named stage, because `COPY --from=` does not expand variables: `--from=composer:${COMPOSER_VERSION}`
+# is rejected by Docker. `FROM` does expand a global ARG, so the version is still pinned above.
+FROM composer:${COMPOSER_VERSION} AS composer
+
+# ---- 3. Runtime: PHP + Apache ------------------------------------------------------------------
 FROM php:${PHP_VERSION}-apache
-ARG COMPOSER_VERSION
 # pdo_mysql is the only extension beyond the image's defaults that composer.lock needs. OPcache is
 # built in from PHP 8.5 and a separate extension before that.
 RUN apt-get update \
@@ -59,7 +63,7 @@ RUN apt-get update \
     && { php -m | grep -qi opcache || docker-php-ext-install opcache; } \
     && a2enmod rewrite headers \
     && rm -rf /var/lib/apt/lists/*
-COPY --from=composer:${COMPOSER_VERSION} /usr/bin/composer /usr/bin/composer
+COPY --from=composer /usr/bin/composer /usr/bin/composer
 
 # Apache: DocumentRoot = Laravel's public/, AllowOverride All so public/.htaccess is honoured,
 # listening on $PORT. These two files replace the image defaults.
