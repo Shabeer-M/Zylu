@@ -1,46 +1,90 @@
 # Zylu EMS: Laravel API + Flutter web build served from one origin.
-# TEMPLATE, UNTESTED: written without Docker available. Build from the repository root:
-#   docker build -f deploy/Dockerfile -t zylu-ems .
-# The release web build needs an https API_BASE_URL in frontend/config/prod.json (copy of
-# prod.example.json, kept out of git). See docs/DEPLOYMENT.md.
+#
+# STATUS: NOT BUILT. Docker was unavailable when this was written, so the image has never been built
+# or run. What was verified without Docker is listed in docs/DEPLOYMENT.md section 12 (the Apache
+# configuration against a real Apache 2.4, the build-argument validation script, the Laravel
+# behaviour behind it). Build from the repository root:
+#
+#   docker build -f deploy/Dockerfile \
+#     --build-arg API_BASE_URL=https://<your-app-host>/api/v1 \
+#     -t zylu-ems .
+#
+# API_BASE_URL is NOT a secret (it is compiled into the public web app); it must be https. No secret
+# is used at build time. Runtime secrets (APP_KEY, DB_*) are plain environment variables of the
+# running container and never enter an image layer.
 
-# ---- 1. Flutter web build --------------------------------------------------------------------
-# Pin a tag matching the project's Flutter version (3.47.x) that exists in the registry you use.
-ARG FLUTTER_IMAGE=ghcr.io/cirruslabs/flutter:stable
-FROM ${FLUTTER_IMAGE} AS web
+# ---- Pinned versions (keep in step with the project; see docs/DEPLOYMENT.md "Runtime versions") ----
+# PHP: composer.json requires ^8.4.1; the test suite was run on PHP 8.6.0. If your registry has no
+# php:8.6-apache yet, use --build-arg PHP_VERSION=8.4 (supported by composer.lock, but not tested).
+ARG PHP_VERSION=8.6
+ARG COMPOSER_VERSION=2.11
+ARG FLUTTER_VERSION=3.47.9
+
+# ---- 1. Flutter web build ----------------------------------------------------------------------
+FROM debian:bookworm-slim AS web
+ARG FLUTTER_VERSION
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates curl git unzip xz-utils zip \
+    && rm -rf /var/lib/apt/lists/*
+# The Flutter SDK is checked out at the exact release tag, so the version is pinned without relying
+# on a third-party image. The build fails if the SDK reports another version.
+RUN git clone --depth 1 --branch "${FLUTTER_VERSION}" https://github.com/flutter/flutter.git /opt/flutter
+ENV PATH="/opt/flutter/bin:${PATH}" CI=true FLUTTER_SUPPRESS_ANALYTICS=true
+RUN git config --global --add safe.directory /opt/flutter \
+    && flutter config --no-analytics --enable-web \
+    && flutter --version | grep -q "Flutter ${FLUTTER_VERSION}" \
+    && flutter precache --web
 WORKDIR /app/frontend
 COPY frontend/pubspec.yaml frontend/pubspec.lock ./
 RUN flutter pub get
 COPY frontend/ ./
-# prod.json must exist at build time. Pass its content as a BuildKit secret, never as a build arg:
-#   docker build --secret id=prodconfig,src=frontend/config/prod.json ...
-RUN --mount=type=secret,id=prodconfig,target=/app/frontend/config/prod.json \
+# The API URL is public configuration, validated here and again by the app at start-up
+# (a release build rejects anything but https). Declared late so changing it only rebuilds the app.
+ARG API_BASE_URL
+RUN set -eu; \
+    test -n "${API_BASE_URL:-}" || { echo "ERROR: build argument API_BASE_URL is required (https://<host>/api/v1)" >&2; exit 1; }; \
+    printf '%s' "${API_BASE_URL}" | grep -Eq '^https://[A-Za-z0-9._-]+(:[0-9]+)?(/[A-Za-z0-9._/-]*)?$' \
+      || { echo "ERROR: API_BASE_URL must be an https:// URL without spaces or quotes" >&2; exit 1; }; \
+    printf '{"APP_ENV":"prod","API_BASE_URL":"%s"}\n' "${API_BASE_URL}" > config/prod.json; \
     flutter build web --release --dart-define-from-file=config/prod.json --output /app/web-out
 
-# ---- 2. PHP dependencies -----------------------------------------------------------------------
-FROM composer:2 AS vendor
-WORKDIR /app
+# ---- 2. Runtime: PHP + Apache ------------------------------------------------------------------
+FROM php:${PHP_VERSION}-apache
+ARG COMPOSER_VERSION
+# pdo_mysql is the only extension beyond the image's defaults that composer.lock needs. OPcache is
+# built in from PHP 8.5 and a separate extension before that.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends unzip ca-certificates \
+    && docker-php-ext-install pdo_mysql \
+    && { php -m | grep -qi opcache || docker-php-ext-install opcache; } \
+    && a2enmod rewrite headers \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=composer:${COMPOSER_VERSION} /usr/bin/composer /usr/bin/composer
+
+# Apache: DocumentRoot = Laravel's public/, AllowOverride All so public/.htaccess is honoured,
+# listening on $PORT. These two files replace the image defaults.
+ENV PORT=80
+COPY deploy/apache/ports.conf /etc/apache2/ports.conf
+COPY deploy/apache/000-default.conf /etc/apache2/sites-available/000-default.conf
+
+WORKDIR /var/www/html
 COPY backend/composer.json backend/composer.lock ./
 RUN composer install --no-dev --no-scripts --no-autoloader --prefer-dist --no-interaction
 COPY backend/ ./
-RUN composer dump-autoload --no-dev --optimize --classmap-authoritative
+RUN composer dump-autoload --no-dev --optimize --classmap-authoritative \
+    && rm -f /usr/bin/composer
 
-# ---- 3. Runtime -------------------------------------------------------------------------------
-FROM php:8.4-apache
-RUN apt-get update && apt-get install -y --no-install-recommends libicu-dev libzip-dev ca-certificates \
-    && docker-php-ext-install pdo_mysql intl bcmath zip opcache \
-    && a2enmod rewrite headers \
-    && rm -rf /var/lib/apt/lists/*
-ENV APACHE_DOCUMENT_ROOT=/var/www/html/public
-RUN sed -ri "s#/var/www/html#${APACHE_DOCUMENT_ROOT}#g" /etc/apache2/sites-available/*.conf /etc/apache2/apache2.conf /etc/apache2/conf-available/*.conf \
-    && sed -ri "s#DocumentRoot /var/www/html/public/public#DocumentRoot /var/www/html/public#g" /etc/apache2/sites-available/*.conf
-WORKDIR /var/www/html
-COPY --from=vendor /app/ ./
+# Directories Laravel writes to. They are created here (not copied) because .dockerignore removes
+# storage/framework and storage/logs from the build context. Owned by the web user with group
+# access only: no world-writable paths.
+RUN mkdir -p storage/framework/cache/data storage/framework/sessions storage/framework/views storage/logs bootstrap/cache \
+    && chown -R www-data:www-data storage bootstrap/cache \
+    && chmod -R u=rwX,g=rwX,o= storage bootstrap/cache
+
 COPY --from=web /app/web-out ./web-app
-COPY deploy/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
-RUN chown -R www-data:www-data storage bootstrap/cache \
-    && chmod -R ug+rwX storage bootstrap/cache
 ENV WEB_APP_PATH=/var/www/html/web-app
+COPY deploy/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
+
 EXPOSE 80
 ENTRYPOINT ["docker-entrypoint.sh"]
 CMD ["apache2-foreground"]

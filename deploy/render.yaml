@@ -1,9 +1,18 @@
-# Render Blueprint TEMPLATE for the Zylu EMS (untested; nothing has been deployed).
-# Placeholders only: secrets are declared with `sync: false`, so Render asks for them in the
-# dashboard and they never live in git. See docs/DEPLOYMENT.md for the full procedure.
+# Render Blueprint TEMPLATE for the Zylu EMS. Nothing has been deployed and the image has never been
+# built (Docker was unavailable): treat this as a starting point to review, not a ready deployment.
+# docs/DEPLOYMENT.md explains each value and the order of the first deployment.
+#
+# Secrets (APP_KEY, DB_*) are `sync: false`: Render asks for them in the dashboard and they never
+# live in git. API_BASE_URL is NOT a secret (it is compiled into the public web app).
+#
+# Render passes a service's environment variables to `docker build` as build arguments, but only
+# for names the Dockerfile declares with ARG (see https://docs.render.com/docker-secrets). The
+# Dockerfile declares API_BASE_URL, so the value below reaches the Flutter build. The image
+# contains no secret: do not add APP_KEY or DB_* as build arguments (the Dockerfile does not
+# declare them, so Render does not pass them to the build).
 services:
   - type: web
-    name: zylu-ems
+    name: zylu-ems                # the default host becomes https://zylu-ems.onrender.com (check the real one in the dashboard)
     runtime: docker
     plan: free
     dockerfilePath: ./deploy/Dockerfile
@@ -11,12 +20,15 @@ services:
     healthCheckPath: /up
     autoDeploy: false
     envVars:
+      # Build-time (public) configuration: https://<service-host>/api/v1
+      - { key: API_BASE_URL, sync: false }
       - { key: APP_ENV, value: production }
       - { key: APP_DEBUG, value: "false" }
       - { key: APP_URL, sync: false }
       - { key: APP_KEY, sync: false }
       - { key: BUSINESS_TIMEZONE, value: Asia/Kolkata }
       - { key: LOG_CHANNEL, value: stderr }
+      - { key: LOG_LEVEL, value: warning }
       - { key: DB_CONNECTION, value: mysql }
       - { key: DB_HOST, sync: false }
       - { key: DB_PORT, sync: false }
@@ -30,7 +42,8 @@ services:
       - { key: SESSION_SECURE_COOKIE, value: "true" }
       - { key: SESSION_SAME_SITE, value: lax }
       - { key: SANCTUM_STATEFUL_DOMAINS, sync: false }
-      - { key: TRUSTED_PROXIES, value: "*" }
+      # Only private-network peers (Render's proxy) may set X-Forwarded-*; see docs/DEPLOYMENT.md section 4.
+      - { key: TRUSTED_PROXIES, value: private }
       - { key: CACHE_STORE, value: database }
       - { key: WEB_APP_PATH, value: /var/www/html/web-app }
       - { key: API_DOCS_ENABLED, value: "true" }
