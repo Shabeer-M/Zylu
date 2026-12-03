@@ -1,0 +1,275 @@
+# Validates that the Laravel + Flutter-web Docker image (deploy/Dockerfile) builds and starts.
+#
+# Why: Docker is not available on the maintainer's machine, so the image was never built locally.
+# This workflow builds it on a GitHub-hosted runner and runs a short smoke test.
+#
+# Safety: no registry login, nothing is pushed (the image stays on the runner and is discarded),
+# nothing is deployed, no database is used (no migrations, no seeders), and no repository secret is
+# read. The API URL below is a public placeholder; the APP_KEY used by the smoke test is generated
+# fresh inside the job and thrown away with it.
+#
+# Shell note: every `run:` step uses `bash -eo pipefail`. Checks are written as explicit
+# `if ! ...; then ... exit 1; fi` blocks (never `cmd && echo ok`, which does not fail a step), and
+# pipelines into `grep -q` are avoided (they can fail with SIGPIPE under pipefail).
+name: docker-build-validation
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - deploy/**
+      - .dockerignore
+      - backend/**
+      - frontend/**
+      - .github/workflows/docker-build-validation.yml
+  workflow_dispatch:
+
+# The job only reads the repository.
+permissions:
+  contents: read
+
+# A newer push to the same PR cancels the older run; manual runs on different refs do not collide.
+concurrency:
+  group: docker-build-validation-${{ github.ref }}
+  cancel-in-progress: true
+
+# `shell: bash` makes GitHub run `bash --noprofile --norc -eo pipefail {0}`.
+defaults:
+  run:
+    shell: bash
+
+env:
+  IMAGE_TAG: zylu-ems:ci
+  # Non-secret placeholder: the web app only needs a syntactically valid https URL to compile.
+  API_BASE_URL: https://api.example.com/api/v1
+
+jobs:
+  docker-build:
+    name: Build and smoke-test the image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+
+    steps:
+      # Actions are pinned to full commit SHAs. Each SHA is what the tag in the comment pointed to
+      # when it was checked (git ls-remote and the GitHub API agreed). Major versions were NOT changed.
+      - name: Check out the repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+
+      # Build context = repository root; Dockerfile = deploy/Dockerfile (the same values as
+      # deploy/render.yaml). push is false: the image is loaded into the runner's local Docker only.
+      - name: Build the image (not pushed)
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          file: deploy/Dockerfile
+          push: false
+          load: true
+          tags: ${{ env.IMAGE_TAG }}
+          build-args: |
+            API_BASE_URL=${{ env.API_BASE_URL }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Show the image and assert the PHP runtime
+        run: |
+          docker image inspect "$IMAGE_TAG" --format 'image size: {{.Size}} bytes'
+          docker run --rm --entrypoint php "$IMAGE_TAG" -v
+          docker run --rm --entrypoint apache2 "$IMAGE_TAG" -v
+
+          modules="$(docker run --rm --entrypoint php "$IMAGE_TAG" -m)"
+          # pdo_mysql is the one extension the Dockerfile adds; the others are required by composer.lock.
+          for extension in pdo_mysql mbstring openssl tokenizer ctype dom fileinfo; do
+            if ! grep -qix "$extension" <<< "$modules"; then
+              echo "FAIL  PHP extension '$extension' is not loaded in the image" >&2
+              exit 1
+            fi
+            echo "ok    PHP extension $extension is loaded"
+          done
+          grep -i opcache <<< "$modules" || echo "note  no OPcache module listed (informational)"
+
+      - name: Check that no secret or credential was baked into the image
+        run: |
+          # 1. Secret NAMES in the build history (RUN/ENV/ARG lines).
+          history="$(docker history --no-trunc --format '{{.CreatedBy}}' "$IMAGE_TAG")"
+          if grep -Eiq 'APP_KEY|DB_PASSWORD|SEED_ADMIN_PASSWORD' <<< "$history"; then
+            echo "FAIL  a secret name appears in the image history" >&2
+            exit 1
+          fi
+          echo "ok    no secret names in the image history"
+
+          # 2. Files inside the image. vendor/ is skipped: third-party packages ship test fixtures
+          #    (including example keys and .env files) that are not ours.
+          docker run --rm -i --entrypoint sh "$IMAGE_TAG" -eu -s <<'SCRIPT'
+          cd /var/www/html
+
+          unexpected="$(find . -path ./vendor -prune -o -type f -name '.env*' ! -name '*.example' -print)"
+          if [ -n "$unexpected" ]; then
+            echo "FAIL  unexpected environment files in the image:" >&2
+            echo "$unexpected" >&2
+            exit 1
+          fi
+          echo "ok    no .env file in the image (only *.example templates)"
+
+          set +e
+          keys="$(grep -rIlE -e '-----BEGIN [A-Z ]*PRIVATE KEY-----' --exclude-dir=vendor . 2>/dev/null)"
+          status=$?
+          set -e
+          if [ "$status" -eq 0 ]; then
+            echo "FAIL  private-key material found in:" >&2
+            echo "$keys" >&2
+            exit 1
+          fi
+          if [ "$status" -ne 1 ]; then
+            echo "FAIL  the private-key scan itself failed (grep exit $status)" >&2
+            exit 1
+          fi
+          echo "ok    no private-key material in the image (outside vendor/)"
+          SCRIPT
+
+      # Start the container with throw-away configuration. Sessions and cache use the array driver and
+      # no database host is configured, so nothing here connects to a database.
+      - name: Start the container
+        run: |
+          APP_KEY="base64:$(openssl rand -base64 32)"
+          docker run -d --name zylu -p 8080:80 \
+            -e APP_ENV=production -e APP_DEBUG=false -e APP_KEY="$APP_KEY" \
+            -e APP_URL=http://localhost:8080 \
+            -e SESSION_DRIVER=array -e CACHE_STORE=array -e LOG_CHANNEL=stderr \
+            -e TRUSTED_PROXIES=private \
+            "$IMAGE_TAG"
+
+          # Bounded readiness polling: at most 60 seconds in total, each request capped at 10 seconds.
+          deadline=$((SECONDS + 60))
+          ready=0
+          while [ "$SECONDS" -lt "$deadline" ]; do
+            if [ "$(docker inspect -f '{{.State.Running}}' zylu)" != "true" ]; then
+              echo "FAIL  the container stopped while starting" >&2
+              docker ps -a
+              docker logs zylu
+              exit 1
+            fi
+            if curl -sf --connect-timeout 5 --max-time 10 -o /dev/null http://localhost:8080/up; then
+              ready=1
+              break
+            fi
+            sleep 2
+          done
+          if [ "$ready" != "1" ]; then
+            echo "FAIL  the container did not answer /up within 60 seconds" >&2
+            docker ps -a
+            docker logs zylu
+            exit 1
+          fi
+          echo "ok    /up answered after about ${SECONDS}s of the step"
+
+      - name: Smoke-test Laravel, Apache routing and the Flutter app
+        run: |
+          fail=0
+          CURL=(curl -s --connect-timeout 5 --max-time 10)
+          B=http://localhost:8080
+
+          # check <expected-status> <description> <curl args...>
+          check() {
+            local expected="$1" description="$2" actual
+            shift 2
+            actual="$("${CURL[@]}" -o /dev/null -w '%{http_code}' "$@")" || actual="000"
+            if [ "$actual" = "$expected" ]; then
+              echo "ok    $description -> $actual"
+            else
+              echo "FAIL  $description -> $actual (expected $expected)"
+              fail=1
+            fi
+          }
+
+          # check_blocked <description> <curl args...>
+          # A blocked dotfile is 403 when Apache's own rule stops it and 404 when Laravel answers.
+          # Any other status is a failure, and no response body may expose a secret.
+          check_blocked() {
+            local description="$1" code body
+            shift
+            body="$(mktemp)"
+            code="$("${CURL[@]}" -o "$body" -w '%{http_code}' "$@")" || code="000"
+            if [ "$code" != "403" ] && [ "$code" != "404" ]; then
+              echo "FAIL  $description -> $code (expected 403 or 404)"
+              fail=1
+            elif grep -Eq 'APP_KEY|DB_PASSWORD|BEGIN [A-Z ]*PRIVATE KEY' "$body"; then
+              echo "FAIL  $description -> $code but the body exposes a secret"
+              fail=1
+            else
+              echo "ok    $description -> $code (blocked)"
+            fi
+            rm -f "$body"
+          }
+
+          check 200 "health check /up"                          "$B/up"
+          check 200 "Swagger UI /api/documentation"             "$B/api/documentation"
+          check 200 "OpenAPI document /api/openapi.json"        "$B/api/openapi.json"
+          check 200 "Flutter app shell /"                       "$B/"
+          check 200 "Flutter deep link /employees/5"            "$B/employees/5"
+          check 200 "Flutter bootstrap script"                  "$B/flutter_bootstrap.js"
+          check 200 "Flutter main.dart.js"                      "$B/main.dart.js"
+          check 401 "API route needs authentication"            -H 'Accept: application/json' "$B/api/v1/employees"
+          check 401 "dashboard summary needs authentication"    -H 'Accept: application/json' "$B/api/v1/dashboard/summary"
+          check 404 "unknown API route"                         -H 'Accept: application/json' "$B/api/v1/does-not-exist"
+          check 404 "unknown POST on a web path"                -X POST "$B/nothing-here"
+          check_blocked "dotfile /.env"                         "$B/.env"
+          check_blocked "dotfile /.git/config"                  "$B/.git/config"
+          check_blocked "dotfile /.htaccess"                    "$B/.htaccess"
+          check_blocked "encoded dotfile /%2eenv"               --path-as-is "$B/%2eenv"
+
+          if [ "$fail" != "0" ]; then
+            echo "one or more smoke checks failed" >&2
+            exit 1
+          fi
+          echo "all smoke checks passed"
+
+      - name: Check Apache, PHP and the writable directories inside the container
+        run: |
+          # A plain command: a configuration error fails the step.
+          docker exec zylu apache2ctl -t
+
+          modules="$(docker exec zylu apache2ctl -M 2>&1)"
+          if ! grep -q 'rewrite_module' <<< "$modules"; then
+            echo "FAIL  mod_rewrite is not loaded" >&2
+            exit 1
+          fi
+          echo "ok    mod_rewrite is loaded"
+
+          # Match the directive itself, not the comment that mentions it.
+          site=/etc/apache2/sites-available/000-default.conf
+          if ! docker exec zylu grep -Eq '^[[:space:]]*AllowOverride[[:space:]]+All[[:space:]]*$' "$site"; then
+            echo "FAIL  'AllowOverride All' is not configured in $site" >&2
+            exit 1
+          fi
+          echo "ok    AllowOverride All is configured"
+
+          for dir in storage/framework/cache storage/framework/sessions storage/framework/views storage/logs bootstrap/cache; do
+            if ! docker exec -u www-data zylu sh -c "cd /var/www/html && test -d '$dir' && touch '$dir/.ci-write-test' && rm -f '$dir/.ci-write-test'"; then
+              echo "FAIL  $dir is missing or not writable by www-data" >&2
+              exit 1
+            fi
+            echo "ok    $dir exists and is writable by www-data"
+          done
+
+          world_writable="$(docker exec zylu sh -c 'cd /var/www/html && find storage bootstrap/cache -perm -o+w')"
+          if [ -n "$world_writable" ]; then
+            echo "FAIL  world-writable paths exist:" >&2
+            echo "$world_writable" >&2
+            exit 1
+          fi
+          echo "ok    nothing under storage/ or bootstrap/cache is world-writable"
+
+      - name: Show container logs on failure
+        if: failure()
+        run: |
+          docker ps -a || true
+          docker logs zylu || true
+
+      - name: Remove the container
+        if: always()
+        run: docker rm -f zylu || true
