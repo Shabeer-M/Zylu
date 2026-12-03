@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | Draft. **Nothing described here has been deployed.** No hosting account was created, no credentials were entered anywhere, and no production database exists. |
+| Status | Draft. **Nothing described here has been deployed.** No hosting account was created, no credentials were entered anywhere, and no production database exists. The Docker image **has been built and smoke-tested in GitHub Actions** (section 8.1); that is CI validation, not a deployment. Hosting, database and production configuration remain **unverified** (section 12). |
 | Written | 2026-12-03 |
 | Research method | Web searches against each provider's own pages and documentation. Where a provider's pages disagreed with each other, or only marketing and community posts were found, this document says so. **Free tiers change often: re-check every limit on the linked page before relying on it.** |
 
@@ -168,18 +168,42 @@ The web app learns the API's address at **build time**. For the single-origin ar
 
 ## 8. Build and deploy
 
-**Status: the image has never been built (Docker was unavailable).** Section 12 lists exactly what was and was not checked.
+**Status: the image builds and runs in CI (verified, section 8.1). Nothing has been deployed.** Docker is still not installed on the maintainer's machine, so the build was validated by GitHub Actions. Section 12 lists exactly what was and was not checked.
 
 ### Runtime versions
 
 | Component | Pinned to | Where | Notes |
 |---|---|---|---|
-| PHP | `PHP_VERSION=8.6` (image `php:8.6-apache`) | `deploy/Dockerfile` | `composer.json` requires `^8.4.1`; the test suite was run on PHP 8.6.0. The existence of an official `php:8.6-apache` tag could not be confirmed when this was written (searches showed 8.6 pre-release tags); if your registry lacks it, build with `--build-arg PHP_VERSION=8.4`, which `composer.lock` allows but **the suite was not run on**. |
-| Flutter | `FLUTTER_VERSION=3.47.9` | `deploy/Dockerfile` | The SDK is checked out from the `3.47.9` git tag and the build fails if `flutter --version` reports anything else. Third-party Flutter images were not used: no `3.47.9` tag could be confirmed and one source reports the popular image stopped updating in May 2026. |
-| Composer | `COMPOSER_VERSION=2.11` | `deploy/Dockerfile` | The version the project was developed with (2.11.3). |
+| PHP | `PHP_VERSION=8.6` (image `php:8.6-apache`) | `deploy/Dockerfile` | `composer.json` requires `^8.4.1`; the test suite was run on PHP 8.6.0. **Verified in CI:** the official `php:8.6-apache` tag exists and the image runs PHP 8.6.0 (ZTS) on Apache 2.4.71 (Debian). `--build-arg PHP_VERSION=8.4` remains an untested fallback that `composer.lock` allows. |
+| PHP extensions | `pdo_mysql` and `mbstring` are built in the Dockerfile | `deploy/Dockerfile` | The `php:8.6-apache` image does **not** include `mbstring` (an early CI run reported it missing). The Dockerfile installs `libonig-dev`, builds `mbstring` with `pdo_mysql`, purges the dev package and keeps `libonig5` for run time. CI asserts `pdo_mysql`, `mbstring`, `openssl`, `tokenizer`, `ctype`, `dom` and `fileinfo` are loaded. |
+| Flutter | `FLUTTER_VERSION=3.47.9` | `deploy/Dockerfile` | The SDK is checked out from the `3.47.9` git tag and the build fails if `flutter --version` reports anything else. Third-party Flutter images were not used: no `3.47.9` tag could be confirmed and one source reports the popular image stopped updating in May 2026. **Verified in CI:** the Flutter web build inside the image succeeded. |
+| Composer | `COMPOSER_VERSION=2.11` | `deploy/Dockerfile` | The version the project was developed with (2.11.3). It is pulled through a named build stage (`FROM composer:${COMPOSER_VERSION} AS composer`) because `COPY --from` does not expand variables. **Verified in CI:** `composer:2.11` resolves and the install succeeds. |
 | Base OS for the Flutter build | `debian:bookworm-slim` | `deploy/Dockerfile` | |
 
-`deploy/Dockerfile` has two stages: the Flutter web build, and a PHP + Apache runtime that installs Composer dependencies (`--no-dev`, platform requirements checked against the real runtime), recreates the Laravel directories and serves everything from `public/` (the Flutter build is served by Laravel from `web-app/`). The entrypoint caches configuration and routes and **never** runs migrations or seeders.
+`deploy/Dockerfile` has **three stages**: (1) `web`, the Flutter web build; (2) `composer`, which only supplies the pinned Composer binary; and (3) the final, unnamed PHP + Apache runtime stage, which installs Composer dependencies (`--no-dev`, platform requirements checked against the real runtime), recreates the Laravel directories and serves everything from `public/` (the Flutter build is served by Laravel from `web-app/`). The entrypoint caches configuration and routes and **never** runs migrations or seeders.
+
+### 8.1 CI validation of the image (verified)
+
+The image is built and run on a GitHub-hosted runner by `.github/workflows/docker-build-validation.yml` (merged in PR #6). It runs on pull requests to `main` that change `deploy/**`, `.dockerignore`, `backend/**`, `frontend/**` or the workflow itself, and on demand (`workflow_dispatch`, available once the file is on the default branch). Merging to `main` does not trigger it by itself. It uses no registry, no deployment, no repository secret and no database: the container runs with a throw-away `APP_KEY` generated inside the job, array session and cache drivers, and no database host.
+
+**Verified result: GitHub Actions run [47045575690](https://github.com/Shabeer-M/Zylu/actions/runs/47045575690), commit `ff65ed9` (the final head of PR #6), conclusion `success`.**
+
+| Check | Result |
+|---|---|
+| Docker image build from the repository root with `deploy/Dockerfile` and `API_BASE_URL=https://api.example.com/api/v1` (a public placeholder) | Succeeded (image size 622,744,022 bytes) |
+| Runtime | PHP 8.6.0 (ZTS), Apache 2.4.71 (Debian) |
+| PHP extensions loaded | `pdo_mysql`, `mbstring`, `openssl`, `tokenizer`, `ctype`, `dom`, `fileinfo` |
+| Secret and environment-file scans | No secret names in the image history; no `.env*` file other than `*.example` templates; no private-key material outside `vendor/` |
+| Container startup | Succeeded; `/up` answered about 2 seconds after the start step began |
+| Laravel and Swagger | `/up`, `/api/documentation` and `/api/openapi.json` returned 200 |
+| Flutter web routes | `/`, the deep link `/employees/5`, `flutter_bootstrap.js` and `main.dart.js` returned 200 |
+| Authentication-protected API | `/api/v1/employees` and `/api/v1/dashboard/summary` returned 401 without credentials; an unknown API route and an unknown `POST` on a web path returned 404 |
+| Dotfile protection | `/.env`, `/.git/config`, `/.htaccess` and the encoded `/%2eenv` were blocked: all returned **403** from Apache (Laravel would answer 404; the check accepts either) and no response body exposed a secret |
+| Apache and filesystem | `apache2ctl -t` passed; `mod_rewrite` loaded; `AllowOverride All` configured; `storage/framework/{cache,sessions,views}`, `storage/logs` and `bootstrap/cache` exist and are writable by `www-data`; nothing under `storage/` or `bootstrap/cache` is world-writable |
+
+The first two CI runs failed and were fixed before this one: Docker rejected `COPY --from=composer:${COMPOSER_VERSION}` (hence the `composer` stage), and the `php:8.6-apache` image lacked `mbstring` (hence the extra build step).
+
+**What this validation is, and is not.** It proves the image builds, starts and serves Laravel, Swagger, the Flutter app and the dotfile and permission rules **inside a CI container**. It is **not a deployment** and it does not prove anything about a hosting provider, a database, HTTPS, a proxy or production configuration. In particular it did **not** test: a database connection from the container (none is configured in CI), migrations or seeders, TLS or a reverse proxy, `TRUSTED_PROXIES` behind a real host, Render, Google Cloud Run or Firebase Hosting, TiDB, the production environment variables, or a real custom domain. Those stay marked **unverified** in section 12.
 
 ### Local build and smoke test (when Docker is available)
 
@@ -188,12 +212,12 @@ docker build -f deploy/Dockerfile \
   --build-arg API_BASE_URL=https://<your-app-host>/api/v1 \
   -t zylu-ems .
 docker run --rm -p 8080:80 --env-file <your-local-test.env> zylu-ems
-# then: /up, /api/documentation, /, /employees/5, and /.env (must be 404)
+# then: /up, /api/documentation, /, /employees/5, and /.env (must be blocked: 403 from Apache in CI)
 ```
 
 ### Render
 
-`deploy/render.yaml` is a Blueprint **template**. How its pieces fit together:
+`deploy/render.yaml` is a Blueprint **template and has not been used or tested on Render**. (The Dockerfile it points to is the one validated in CI, section 8.1; the blueprint itself and Render's build and runtime behaviour are unverified.) How its pieces fit together:
 
 1. **Build-time input.** Render passes a service's environment variables to `docker build` as build arguments, but only for names the Dockerfile declares with `ARG` ([Render: Docker secrets](https://docs.render.com/docker-secrets)). The Dockerfile declares exactly one build input without a default, `API_BASE_URL`, and the blueprint supplies it as an environment variable. There is no BuildKit secret any more; the earlier `prodconfig` mismatch is gone.
 2. **The first-deployment ordering problem.** The service's host name is only certain once Render has created it, but `API_BASE_URL`, `APP_URL` and `SANCTUM_STATEFUL_DOMAINS` all contain it. Procedure: create the service in the dashboard with the name you want (the default host is `https://<service-name>.onrender.com`; confirm the real one), set those three values, then deploy. If Render appended characters to your name, fix the values and redeploy (the API URL is compiled in, so changing it needs a rebuild).
@@ -255,14 +279,17 @@ Store dumps somewhere private and encrypted: they contain personal data and the 
 | Item | Status |
 |---|---|
 | Provider facts in section 2 | Gathered from provider pages and documentation via web search on 2026-12-03; several sources were marketing pages, community posts or contradicted other pages. **Re-verify before use.** |
-| **Docker image build and container run** | **NOT DONE. Docker is not installed on the development machine** (`docker`, `podman` and `colima` are absent). Nothing was installed or bypassed. The Dockerfile, entrypoint and blueprint have never been built or run. **Outstanding: build the image, run a container and check `/up`, `/api/documentation`, a Flutter deep link, `/.env` (404) and the storage directories.** |
-| Apache configuration (`deploy/apache/`) | **Exercised against a real Apache 2.4.67** (macOS `httpd`), with Laravel's real `public/.htaccess`: `httpd -t` passes; `/`, `/api/v1/...`, `/dashboard`, `/api/documentation` all reach `index.php` through the rewrite rules; `/.env` and `/.htaccess` return 403; directory listing is off. A control run with `AllowOverride None` (the original defect) returns 404 for every non-root route. **Not verified:** PHP execution (the test Apache had no PHP module, so `index.php` was returned as text, which is enough to prove the rewrite reached it) and the Debian/Docker packaging of Apache. |
-| Dockerfile static properties | **Tested** (`DeploymentConfigurationTest`): every Laravel directory is created in the image and the entrypoint, no world-writable paths, Apache files installed and `rewrite` enabled, Flutter/PHP/Composer pinned and consistent with the project, no secret as a build argument, the `API_BASE_URL` validation (the Dockerfile's own `grep` pattern, run in a shell: https accepted; http, empty, quotes, spaces, shell metacharacters and query strings refused), every build argument supplied by `render.yaml`, no real secrets in the templates. These checks do **not** prove the image builds. |
+| **Docker image build and container run** | **Verified in CI** (section 8.1): GitHub Actions run 47045575690 on commit `ff65ed9`, success. The image was built and run on a GitHub-hosted runner with throw-away configuration and no database. **Not verified:** a build on the maintainer's own machine (Docker is not installed there; not required), and anything about running the image on a hosting provider. |
+| Apache configuration (`deploy/apache/`) | **Verified twice.** (1) Against a real Apache 2.4.67 (macOS `httpd`) with Laravel's real `public/.htaccess`: pretty URLs reach `index.php`, `/.env` and `/.htaccess` return 403, listing is off, and a control run with `AllowOverride None` (the original defect) returns 404 for every non-root route. (2) **In the CI container** (Apache 2.4.71, Debian, PHP 8.6.0): `apache2ctl -t` passes, `mod_rewrite` is loaded, `AllowOverride All` is configured, Laravel routes, Swagger and the Flutter deep link answer, and dotfiles return 403. **Not verified:** behaviour behind HTTPS or a reverse proxy. |
+| Dockerfile static properties | **Tested** (`DeploymentConfigurationTest`): every Laravel directory is created in the image and the entrypoint, no world-writable paths, Apache files installed and `rewrite` enabled, Flutter/PHP/Composer pinned and consistent with the project, no secret as a build argument, the `API_BASE_URL` validation (the Dockerfile's own `grep` pattern, run in a shell: https accepted; http, empty, quotes, spaces, shell metacharacters and query strings refused), every build argument supplied by `render.yaml`, no real secrets in the templates. These static tests complement, and do not replace, the CI build and run above. |
 | Single-origin serving of the Flutter build by Laravel | **Implemented and tested** (`WebAppTest`, `WebRoutingTest`) and exercised in Chrome with the web app served from the API's origin on `localhost` (sign-in, deep-link reload, zero cross-origin API requests). **Not** run behind a real HTTPS host. |
 | Dotfile, traversal and symlink protection of the web app | **Tested** (`.env`, `.git`, `.htaccess`, hidden files, encoded dots, `..`, symlinks leaving the build directory). |
 | Cache headers | **Tested** (no-cache entry points, immutable hashed files, 304 on ETag). Real browser behaviour after a redeploy was not observed. |
 | `TRUSTED_PROXIES` and the login throttle behind a proxy | **Tested** for `private`, `REMOTE_ADDR`, CIDR and `*`, forged `X-Forwarded-For`, and direct public peers. **Not verified: what address Render's proxy actually presents** (section 4.1). |
 | Swagger "Try it out" authentication | Behaviour **verified with `curl`** against a stateful origin (bearer rejected 401 on `Origin`/`Referer` of a stateful host, accepted otherwise; session flow with CSRF). Not exercised through Swagger UI in a browser. |
+| **Database connectivity from the container** | **Not verified.** CI runs the container without a database. No migration or seeder has been run against any hosted database. |
 | TiDB compatibility with the migrations and tests | **Not tested.** No TiDB account exists. |
+| **Render, Google Cloud Run, Firebase Hosting** | **Not deployed and not tested.** `deploy/render.yaml` is an unused template; Google Cloud Run appears only in the comparison (section 2), and Firebase Hosting is not assessed in this document at all. |
+| Production environment variables, HTTPS, custom domain, `TRUSTED_PROXIES` behind a real proxy | **Not verified.** |
 | Any deployment, account, domain or credential | **None created.** |
 | Android / iOS | Not built, not run. |
