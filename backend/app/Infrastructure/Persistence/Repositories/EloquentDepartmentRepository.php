@@ -41,13 +41,14 @@ final class EloquentDepartmentRepository implements DepartmentRepository
         return $model === null ? null : $this->mapper->toSummary($model);
     }
 
+    public function count(DepartmentCriteria $criteria): int
+    {
+        return $this->filtered($criteria)->count();
+    }
+
     public function paginate(DepartmentCriteria $criteria, PageRequest $page): PaginatedResult
     {
-        $query = DepartmentModel::query();
-
-        if ($criteria->search !== null) {
-            $query->whereRaw('name LIKE ? '.LikePattern::ESCAPE_CLAUSE, [LikePattern::contains($criteria->search)]);
-        }
+        $query = $this->filtered($criteria);
 
         $total = (clone $query)->count();
 
@@ -107,6 +108,20 @@ final class EloquentDepartmentRepository implements DepartmentRepository
             ->where('name', $name)
             ->when($exceptId !== null, fn (Builder $query) => $query->whereKeyNot($exceptId))
             ->exists();
+    }
+
+    /**
+     * @return Builder<DepartmentModel>
+     */
+    private function filtered(DepartmentCriteria $criteria): Builder
+    {
+        $query = DepartmentModel::query();
+
+        if ($criteria->search !== null) {
+            $query->whereRaw('name LIKE ? '.LikePattern::ESCAPE_CLAUSE, [LikePattern::contains($criteria->search)]);
+        }
+
+        return $query;
     }
 
     private function save(DepartmentModel $model, Department $department): void

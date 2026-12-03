@@ -629,3 +629,46 @@ Also required: deterministic pagination, exact M2 semantics, leap-day persistenc
 
 **Not verified:** Android and iOS (no run on any device or emulator); the Flutter `integration_test` (needs chromedriver or an emulator); hover/keyboard focus/Escape and a create-edit-delete cycle in a real browser; reduced motion beyond widget tests.
 **Human review:** Pending. Nothing pushed, no PR.
+
+## 2026-12-03 — Swagger, admin dashboard and deployment assessment
+
+**Prompt (summary):** From the merged `main` (`b08798c`), add complete OpenAPI/Swagger documentation, an admin dashboard (overview, employees, departments, profile) in the existing Flutter app, backend support only where needed, a free-hosting assessment with deployment templates, tests and documentation. No push, PR, merge, deployment, account creation or production database change.
+**Agent:** Claude Code (Claude Sonnet 5.5)
+**Branch:** `feat/swagger-admin-dashboard-deployment`.
+
+**Decisions** (details in docs/ARCHITECTURE_DECISIONS.md):
+- Hand-written `openapi.yaml` served by Laravel with Swagger UI from the `swagger-api/swagger-ui` package (no CDN); contract tests tie it to the routes and to real responses.
+- One new endpoint, `GET /api/v1/dashboard/summary`, plus `count()` on the employee and department repositories. No migration.
+- No administrator-management API or screens (single-role model kept).
+- Department management reuses the existing CRUD endpoints.
+- Same-origin deployment: optional `WEB_APP_PATH` and `TRUSTED_PROXIES`.
+
+**Findings worth recording:**
+- The contract test failed the build when the dashboard route was added without documentation, as intended.
+- The first dashboard implementation issued ~17 queries because each count fetched a throw-away row; adding `count()` cut it to five counts plus one short page.
+- A catch-all route for the web app first used `Route::fallback`, which turned a POST to an unknown API path into 405; an existing test caught it, and the route now excludes `/api` and `/sanctum` by pattern.
+- PHPStan once crashed at its default 128 MB memory limit even on an unmodified checkout; `composer analyse` runs it with 1 GB.
+- Aiven's free MySQL tier was retired (no new services after 6 Nov 2026), which removed the obvious free MySQL option; TiDB Cloud Starter is MySQL-compatible but **untested** with these migrations.
+
+**Verification:** see the final report of this session. Browser checks (headless Chrome, testing schema only): Swagger UI renders 15 operations; sign-in lands on `/dashboard`; departments create, duplicate-name error, search, edit, delete, in-use dialog, details dialog and Escape; profile; API-docs page opens the documentation in a new tab; refresh keeps the route; no horizontal overflow at 320 and 390 px.
+
+**Not done / not verified:** Android and iOS; any deployment, hosting account or domain; the Dockerfile and `render.yaml` (Docker not installed); TiDB compatibility; the Flutter `integration_test`.
+**Human review:** Pending. Nothing pushed, no PR.
+
+## 2026-12-03 — Pre-PR deployment hardening
+
+**Prompt (summary):** Fix the three high-priority issues and the other deployment/security items from the final review (Docker storage directories, Apache `.htaccess`, Swagger bearer-token documentation; dotfile protection, proxy trust, build/Render consistency, cache headers, version pins, OpenAPI cookie name, unknown-POST 404, the duplicate summary BLoC), with regression tests. No push, PR, merge or deployment.
+**Agent:** Claude Code (Claude Sonnet 5.5)
+
+**What changed and how it was checked:**
+- **Docker/Apache:** `deploy/Dockerfile` rewritten; the Laravel directories are created in the image and the entrypoint; Apache configuration moved to `deploy/apache/` with `AllowOverride All`. Docker is still not installed, so nothing was built. The Apache configuration was exercised against the real Apache 2.4 shipped with macOS using Laravel's actual `public/.htaccess`, including a control run with `AllowOverride None` that reproduced the reported defect (every non-root route 404).
+- **Build/Render:** the only build input is the public `API_BASE_URL` (validated as https); the BuildKit secret `prodconfig` is gone. Flutter 3.47.9 is cloned from its git tag and the build fails on a mismatch, because no `3.47.9` image tag could be confirmed. `php:8.6-apache` also could not be confirmed (documented with a fallback).
+- **Web app serving:** dotfiles, traversal and symlinks leaving the build directory are 404; cache policy `no-cache` for entry points and unhashed files, `immutable` for content-hashed files; checked with `curl` against the real release build.
+- **Proxy trust:** `TRUSTED_PROXIES=private` (private-network peers only) replaces `*`; tests show a forged leftmost `X-Forwarded-For` does not evade the login throttle. Render's real proxy address is unverified.
+- **Swagger:** documentation now says bearer *Try it out* works only from a non-stateful origin, backed by a `curl` session showing the exact 200/401/419 behaviour; the middleware is unchanged. OpenAPI cookie name corrected to `zylu-ems-session`.
+- **Unknown POST:** the SPA catch-all made them 405; they are 404 again for non-API paths.
+- **Duplicate BLoC:** `EmployeeSummaryBloc` is still used by the directory header, so it stays; documented in AD-2 with a guard test.
+
+**Findings worth recording:** `Route::fallback` and a plain catch-all both change 404→405 for other verbs; an exception renderer restores 404 only when the sole matching GET route is the catch-all. A first draft of the throttle tests used the name `attempt()`, which collides with a final PHPUnit method.
+**Not verified:** any Docker build or container run; Render's proxy address; TiDB; Android/iOS; Swagger UI in a browser under a stateful origin.
+**Human review:** Pending. Nothing pushed, no PR.

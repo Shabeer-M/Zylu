@@ -220,6 +220,19 @@ class EloquentDepartmentRepositoryTest extends TestCase
         }
     }
 
+    #[Test]
+    public function count_matches_the_search_without_paging(): void
+    {
+        DepartmentModel::factory()->create(['name' => 'Engineering']);
+        DepartmentModel::factory()->create(['name' => 'Design']);
+        DepartmentModel::factory()->create(['name' => 'Finance']);
+
+        $this->assertSame(3, $this->repository->count(new DepartmentCriteria));
+        $this->assertSame(1, $this->repository->count(new DepartmentCriteria(search: 'eng')));
+        $this->assertSame(0, $this->repository->count(new DepartmentCriteria(search: 'zzz')));
+        $this->assertSame($this->repository->paginate(new DepartmentCriteria(search: 'e'), new PageRequest(1, 1))->total, $this->repository->count(new DepartmentCriteria(search: 'e')));
+    }
+
     /**
      * @return list<string>
      */

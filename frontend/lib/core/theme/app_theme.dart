@@ -168,6 +168,19 @@ abstract final class AppTheme {
         titleTextStyle: AppTypography.sectionTitle,
         contentTextStyle: AppTypography.secondary,
       ),
+      navigationBarTheme: NavigationBarThemeData(
+        backgroundColor: AppColors.surface,
+        surfaceTintColor: Colors.transparent,
+        indicatorColor: AppColors.primarySoft,
+        height: 64,
+        labelPadding: EdgeInsets.zero,
+        // Labels stay one short line, even with large system text.
+        labelTextStyle: WidgetStateProperty.resolveWith((states) => AppTypography.label.copyWith(
+              color: states.contains(WidgetState.selected) ? AppColors.primary : AppColors.textSecondary,
+              overflow: TextOverflow.ellipsis,
+            )),
+        iconTheme: WidgetStateProperty.resolveWith((states) => IconThemeData(size: 22, color: states.contains(WidgetState.selected) ? AppColors.primary : AppColors.textSecondary)),
+      ),
       bottomSheetTheme: const BottomSheetThemeData(
         backgroundColor: AppColors.surface,
         surfaceTintColor: Colors.transparent,

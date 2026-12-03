@@ -21,7 +21,7 @@ GoRouter createRouter(AuthBloc authBloc, {required List<RouteBase> appRoutes}) {
   GoRouter.optionURLReflectsImperativeAPIs = true;
 
   return GoRouter(
-    initialLocation: Routes.employees,
+    initialLocation: Routes.home,
     refreshListenable: GoRouterRefreshStream(authBloc.stream),
     redirect: (context, state) {
       final auth = authBloc.state;
@@ -33,7 +33,7 @@ GoRouter createRouter(AuthBloc authBloc, {required List<RouteBase> appRoutes}) {
       }
       if (atLogin) {
         final from = state.uri.queryParameters['from'];
-        return (from != null && from.startsWith('/') && !from.startsWith(Routes.login)) ? from : Routes.employees;
+        return (from != null && from.startsWith('/') && !from.startsWith(Routes.login)) ? from : Routes.home;
       }
       return null;
     },
@@ -50,7 +50,7 @@ GoRouter createRouter(AuthBloc authBloc, {required List<RouteBase> appRoutes}) {
         kind: EmptyStateKind.noData,
         title: 'Page not found',
         description: 'This page does not exist. It may have been moved or the link may be wrong.',
-        action: AppButton(label: 'Go to employees', icon: Icons.groups_rounded, onPressed: () => context.go(Routes.employees)),
+        action: AppButton(label: 'Go to dashboard', icon: Icons.space_dashboard_rounded, onPressed: () => context.go(Routes.home)),
       ),
     ),
   );

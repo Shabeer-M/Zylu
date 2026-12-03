@@ -333,3 +333,33 @@
   ## 9. Versioning
 
   All routes live under `/api/v1`. Breaking changes require `/api/v2`. Additive fields are non-breaking, so clients must ignore unknown fields.
+
+  ## 10. Dashboard 🔒
+
+  ### 10.1 `GET /dashboard/summary`
+
+  The admin dashboard's figures in one request, all for one business date (`meta.as_of`, Asia/Kolkata).
+
+  ```json
+  {
+    "data": {
+      "employees": { "total": 68, "active": 54, "inactive": 14, "long_service": 34 },
+      "departments": { "total": 8 },
+      "recent_employees": [ { "...": "the employee resource of §5.1, newest joining date first, at most 5" } ]
+    },
+    "meta": { "as_of": "2026-12-01" }
+  }
+  ```
+
+  * `long_service` counts **active employees with strictly more than five calendar years of service**, with the same cutoff as `GET /employees?highlighted=true` (ADR-002), so the two always agree. Clients display it and never recompute it.
+  * The number of database queries is fixed (five counts and one short page) and does not grow with the amount of data.
+  * Errors: `401`, `429`, `500`.
+
+  ## 11. Documentation endpoints (public)
+
+  | Endpoint | Purpose |
+  |---|---|
+  | `GET /api/documentation` | Swagger UI |
+  | `GET /api/openapi.json` | The OpenAPI 3 document ([API_DOCUMENTATION.md](API_DOCUMENTATION.md)) |
+
+  Both return `404` when `API_DOCS_ENABLED=false`. They are outside `/api/v1` and carry no session or rate limit.

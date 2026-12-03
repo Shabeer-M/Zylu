@@ -47,6 +47,30 @@ class EloquentEmployeeRepositoryTest extends TestCase
     }
 
     #[Test]
+    public function count_equals_the_paginated_total_for_status_and_highlight_filters(): void
+    {
+        EmployeeModel::factory()->forDepartment($this->engineering)->active()->joinedOn('2015-01-01')->create();
+        EmployeeModel::factory()->forDepartment($this->engineering)->active()->joinedOn('2026-06-01')->create();
+        EmployeeModel::factory()->forDepartment($this->engineering)->inactive()->joinedOn('2010-01-01')->create();
+        $cutoff = CalendarDate::fromString('2021-12-01');
+
+        $cases = [
+            new EmployeeCriteria,
+            new EmployeeCriteria(status: EmploymentStatus::Active),
+            new EmployeeCriteria(status: EmploymentStatus::Inactive),
+            new EmployeeCriteria(highlight: new HighlightFilter(true, $cutoff)),
+            new EmployeeCriteria(highlight: new HighlightFilter(false, $cutoff)),
+            new EmployeeCriteria(departmentId: $this->engineering->id),
+        ];
+
+        foreach ($cases as $criteria) {
+            $this->assertSame($this->repository->paginate($criteria, new PageRequest(1, 1))->total, $this->repository->count($criteria));
+        }
+        $this->assertSame(3, $this->repository->count(new EmployeeCriteria));
+        $this->assertSame(1, $this->repository->count(new EmployeeCriteria(highlight: new HighlightFilter(true, $cutoff))));
+    }
+
+    #[Test]
     public function it_creates_an_employee_and_returns_the_persisted_entity(): void
     {
         $created = $this->repository->create($this->newEmployee(code: 'ZYL-0042', email: 'ananya.rao@example.com', joining: '2021-11-30', phone: '+91 98450 12345'));

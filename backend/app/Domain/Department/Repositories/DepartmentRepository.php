@@ -26,6 +26,9 @@ interface DepartmentRepository
      */
     public function paginate(DepartmentCriteria $criteria, PageRequest $page): PaginatedResult;
 
+    /** The number of departments matching the criteria (one COUNT query). */
+    public function count(DepartmentCriteria $criteria): int;
+
     /**
      * @throws DuplicateDepartment
      */

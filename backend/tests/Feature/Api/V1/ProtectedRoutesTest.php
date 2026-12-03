@@ -17,6 +17,7 @@ class ProtectedRoutesTest extends TestCase
         return [
             'me' => ['GET', '/api/v1/auth/me'],
             'logout' => ['POST', '/api/v1/auth/logout'],
+            'dashboard summary' => ['GET', '/api/v1/dashboard/summary'],
             'list departments' => ['GET', '/api/v1/departments'],
             'show department' => ['GET', '/api/v1/departments/1'],
             'create department' => ['POST', '/api/v1/departments'],
