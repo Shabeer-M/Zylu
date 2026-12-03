@@ -55,13 +55,21 @@ FROM composer:${COMPOSER_VERSION} AS composer
 
 # ---- 3. Runtime: PHP + Apache ------------------------------------------------------------------
 FROM php:${PHP_VERSION}-apache
-# pdo_mysql is the only extension beyond the image's defaults that composer.lock needs. OPcache is
-# built in from PHP 8.5 and a separate extension before that.
+# Extensions beyond the image's defaults: pdo_mysql, and mbstring (the php:8.6-apache image does not
+# compile it in: the first GitHub Actions run reported it missing on PHP 8.6.0). OPcache is built in
+# from PHP 8.5 and a separate extension before that.
+#   - mbstring needs oniguruma: libonig-dev (headers) only while compiling, libonig5 (the shared
+#     library) at run time. The dev package is purged afterwards; libonig5 is marked manually
+#     installed so nothing can remove it, and the last command fails the build if the extensions
+#     cannot load (for example because the runtime library went missing).
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends unzip ca-certificates \
-    && docker-php-ext-install pdo_mysql \
+    && apt-get install -y --no-install-recommends unzip ca-certificates libonig-dev \
+    && docker-php-ext-install -j"$(nproc)" pdo_mysql mbstring \
     && { php -m | grep -qi opcache || docker-php-ext-install opcache; } \
     && a2enmod rewrite headers \
+    && apt-mark manual libonig5 \
+    && apt-get purge -y libonig-dev \
+    && php -r 'exit(extension_loaded("mbstring") && extension_loaded("pdo_mysql") ? 0 : 1);' \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=composer /usr/bin/composer /usr/bin/composer
 
